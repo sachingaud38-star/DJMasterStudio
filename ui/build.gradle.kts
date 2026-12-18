@@ -27,7 +27,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":audio-engine"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     api(libs.androidx.compose.ui)
     api(libs.androidx.compose.ui.graphics)

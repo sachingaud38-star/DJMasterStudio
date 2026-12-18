@@ -18,3 +18,4 @@ rootProject.name = "DJMasterStudio"
 
 include(":app")
 include(":ui")
+include(":audio-engine")
