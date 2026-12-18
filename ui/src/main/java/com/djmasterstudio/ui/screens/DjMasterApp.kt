@@ -399,8 +399,8 @@ fun DjMasterApp() {
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         }
-            )
-        }
+            
+        
     }
 }
 
