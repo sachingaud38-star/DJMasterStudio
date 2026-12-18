@@ -159,4 +159,28 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float gainB = std::sin(t * kHalfPi);
     const float master = masterVolume_.load(std::memory_order_relaxed);
 
-    for (int32_t i = 0; i < numFrames;
+for (int32_t i = 0; i < numFrames; ++i) {
+        float aL = 0.0f, aR = 0.0f;
+        float bL = 0.0f, bR = 0.0f;
+        decks_[0].nextStereoFrame(aL, aR);
+        decks_[1].nextStereoFrame(bL, bR);
+
+        const float mixL = (aL * gainA + bL * gainB) * master;
+        const float mixR = (aR * gainA + bR * gainB) * master;
+
+        out[i * 2] = softLimit(mixL);
+        out[i * 2 + 1] = softLimit(mixR);
+    }
+
+    return oboe::DataCallbackResult::Continue;
+}
+
+void AudioEngine::onErrorAfterClose(oboe::AudioStream* /*audioStream*/, oboe::Result error) {
+    if (error == oboe::Result::ErrorDisconnected && isRunning_.load(std::memory_order_relaxed)) {
+        openStream();
+    }
+}
+
+inline float AudioEngine::softLimit(float x) {
+    return std::tanh(x);
+}
