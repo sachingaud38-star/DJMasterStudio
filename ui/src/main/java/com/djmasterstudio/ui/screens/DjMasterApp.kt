@@ -119,6 +119,22 @@ fun DjMasterApp() {
         else { deckB = deckB.copy(pitchPercent = c); smartB = smartB.copy(pitchPercent = c) }
     }
 
+    fun onCrossfaderChanged(v: Float) {
+        val prev = crossfader
+        crossfader = v
+        NativeAudioEngine.setCrossfader(v)
+        if (v > prev && v > -0.75f && !deckB.isPlaying && deckB.durationSec > 0.0) {
+            if (smartA.bpm > 0f && smartB.bpm > 0f && deckA.isPlaying) applyPitch(1, ((smartA.effectiveBpm / smartB.bpm) - 1f) * 100f)
+            NativeAudioEngine.setDeckPlaying(1, true); deckB = deckB.copy(isPlaying = true)
+        }
+        if (v < prev && v < 0.75f && !deckA.isPlaying && deckA.durationSec > 0.0) {
+            if (smartA.bpm > 0f && smartB.bpm > 0f && deckB.isPlaying) applyPitch(0, ((smartB.effectiveBpm / smartA.bpm) - 1f) * 100f)
+            NativeAudioEngine.setDeckPlaying(0, true); deckA = deckA.copy(isPlaying = true)
+        }
+        if (v >= 0.98f && deckA.isPlaying) { NativeAudioEngine.setDeckPlaying(0, false); deckA = deckA.copy(isPlaying = false) }
+        if (v <= -0.98f && deckB.isPlaying) { NativeAudioEngine.setDeckPlaying(1, false); deckB = deckB.copy(isPlaying = false) }
+    }
+
     fun loadTrack(deckIndex: Int, uri: Uri) {
         if (deckIndex == 0) deckA = deckA.copy(isLoading = true, error = null) else deckB = deckB.copy(isLoading = true, error = null)
         scope.launch {
@@ -131,216 +147,183 @@ fun DjMasterApp() {
                 NativeAudioEngine.setDeckPlaying(deckIndex, false)
                 NativeAudioEngine.loadDeckPcm(deckIndex, decoded.interleavedStereo, decoded.frameCount)
                 NativeAudioEngine.setDeckCue(deckIndex, 0.0); NativeAudioEngine.seekDeck(deckIndex, 0.0)
-                val up = (if (deckIndex == 0) deckA else deckB).copy(
-                    title = decoded.title, isLoading = false, isPlaying = false,
-                    positionSec = 0.0, durationSec = decoded.durationSec, bpm = bpmRes.bpm, waveformPeaks = peaks, error = null
+                Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BgBlack)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        // Top Header Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "DJ MASTER STUDIO",
+                color = NeonRed,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.2.sp
+            )
+            Box(
+                modifier = Modifier
+                    .background(PanelDark, RoundedCornerShape(8.dp))
+                    .border(1.dp, NeonRed.copy(alpha = 0.85f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 18.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "B A B A",
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp
                 )
-                if (deckIndex == 0) { deckA = up; smartA = SmartDeckState(bpm = bpmRes.bpm, pitchPercent = deckA.pitchPercent) }
-                else { deckB = up; smartB = SmartDeckState(bpm = bpmRes.bpm, pitchPercent = deckB.pitchPercent) }
-            } catch (e: Throwable) {
-                val msg = e.message ?: "Load failed"
-                if (deckIndex == 0) deckA = deckA.copy(isLoading = false, error = msg) else deckB = deckB.copy(isLoading = false, error = msg)
             }
-        }
-    }
-
-    val pickDeckA = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { loadTrack(0, it) } }
-    val pickDeckB = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { loadTrack(1, it) } }
-    val pickLibraryTrack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let {
-            val t = it.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Audio Track"
-            if (libraryTracks.none { x -> x.uri == it }) libraryTracks = libraryTracks + LibraryTrack(it, t)
-        }
-    }
-
-    fun scratchDeck(idx: Int, delta: Double) {
-        val sr = sampleRate.toDouble().coerceAtLeast(1.0)
-        val total = NativeAudioEngine.getDeckTotalFrames(idx).toDouble()
-        if (total > 0) {
-            val target = (NativeAudioEngine.getDeckPositionFrames(idx) + delta).coerceIn(0.0, total - 1.0)
-            NativeAudioEngine.seekDeck(idx, target)
-            if (idx == 0) deckA = deckA.copy(positionSec = target / sr) else deckB = deckB.copy(positionSec = target / sr)
-        }
-    }
-    Column(modifier = Modifier.fillMaxSize().background(BgBlack).padding(horizontal = 8.dp, vertical = 5.dp)) {
-        Row(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("DJ MASTER STUDIO", color = DeckARed, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
-            Surface(color = PanelMetal, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, DeckARed.copy(alpha = 0.65f))) {
-                Text("BABA", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 4.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp))
-            }
-            Surface(color = PanelMetal, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, PanelBorder)) {
-                Text(engineStatus, color = TextPrimary, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+            Box(
+                modifier = Modifier
+                    .background(PanelDark, RoundedCornerShape(8.dp))
+                    .border(1.dp, PanelBorder, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(text = engineStatus, color = TextSecondary, fontSize = 11.sp)
             }
         }
 
-        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            DjTabs.forEachIndexed { index, title ->
-                val active = index == selectedTab
-                Surface(onClick = { selectedTab = index }, color = if (active) DeckARed else PanelMetal, shape = RoundedCornerShape(6.dp), border = BorderStroke(1.dp, if (active) DeckARed else PanelBorder)) {
-                    Text(title, color = TextPrimary, fontSize = 10.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Navigation Tabs (All 8 Phases)
+        val tabs = listOf("DECKS", "MIXER", "FX", "SAMPLER", "LIBRARY", "REC", "SYNC", "SETTINGS")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            tabs.forEachIndexed { index, label ->
+                val selected = selectedTab == index
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) NeonRed else PanelDark)
+                        .border(
+                            width = 1.dp,
+                            color = if (selected) NeonRed else PanelBorder,
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .clickable { selectedTab = index }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        color = if (selected) Color.White else TextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
 
-        when (selectedTab) {
-            0 -> Row(modifier = Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DeckPanel(
-                    state = deckA, sampleRate = sampleRate,
-                    onLoad = { pickDeckA.launch(arrayOf("audio/*")) },
-                    onSync = { if (smartA.bpm > 0f && smartB.bpm > 0f) applyPitch(0, ((smartB.effectiveBpm / smartA.bpm) - 1f) * 100f) },
-                    onTogglePlay = { val n = !deckA.isPlaying; NativeAudioEngine.setDeckPlaying(0, n); deckA = deckA.copy(isPlaying = n) },
-                    onCue = { NativeAudioEngine.jumpToDeckCue(0) },
-                    onSetCue = { NativeAudioEngine.setDeckCue(0, NativeAudioEngine.getDeckPositionFrames(0)) },
-                    onSeek = { f -> val sr = sampleRate.toDouble().coerceAtLeast(1.0); val tot = NativeAudioEngine.getDeckTotalFrames(0).toDouble(); if (tot > 0) { val t = tot * f.coerceIn(0f, 1f); NativeAudioEngine.seekDeck(0, t); deckA = deckA.copy(positionSec = t / sr) } },
-                    onScratchDeltaFrames = { d -> scratchDeck(0, d) },
-                    onVolumeChange = { v -> deckA = deckA.copy(volume = v); NativeAudioEngine.setDeckVolume(0, v) },
-                    onPitchChange = { p -> applyPitch(0, p) },
-                    modifier = Modifier.weight(1.3f).fillMaxHeight()
-                )
-                MixerPanel(
-                    masterVolume = masterVolume, crossfader = crossfader,
-                    onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) },
-                    onCrossfaderChange = { v -> crossfader = v; NativeAudioEngine.setCrossfader(v) },
-                    modifier = Modifier.width(128.dp).fillMaxHeight()
-                )
-                DeckPanel(
-                    state = deckB, sampleRate = sampleRate,
-                    onLoad = { pickDeckB.launch(arrayOf("audio/*")) },
-                    onSync = { if (smartA.bpm > 0f && smartB.bpm > 0f) applyPitch(1, ((smartA.effectiveBpm / smartB.bpm) - 1f) * 100f) },
-                    onTogglePlay = { val n = !deckB.isPlaying; NativeAudioEngine.setDeckPlaying(1, n); deckB = deckB.copy(isPlaying = n) },
-                    onCue = { NativeAudioEngine.jumpToDeckCue(1) },
-                    onSetCue = { NativeAudioEngine.setDeckCue(1, NativeAudioEngine.getDeckPositionFrames(1)) },
-                    onSeek = { f -> val sr = sampleRate.toDouble().coerceAtLeast(1.0); val tot = NativeAudioEngine.getDeckTotalFrames(1).toDouble(); if (tot > 0) { val t = tot * f.coerceIn(0f, 1f); NativeAudioEngine.seekDeck(1, t); deckB = deckB.copy(positionSec = t / sr) } },
-                    onScratchDeltaFrames = { d -> scratchDeck(1, d) },
-                    onVolumeChange = { v -> deckB = deckB.copy(volume = v); NativeAudioEngine.setDeckVolume(1, v) },
-                    onPitchChange = { p -> applyPitch(1, p) },
-                    modifier = Modifier.weight(1.3f).fillMaxHeight()
-                )
-            }
-            1 -> MixerScreen(
-                eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader,
-                onEqAChange = { n -> eqA = n; NativeAudioEngine.setDeckGain(0, n.gain); NativeAudioEngine.setDeckEq(0, n.lowDb, n.midDb, n.highDb) },
-                onEqBChange = { n -> eqB = n; NativeAudioEngine.setDeckGain(1, n.gain); NativeAudioEngine.setDeckEq(1, n.lowDb, n.midDb, n.highDb) },
-                onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) },
-                onCrossfaderChange = { v -> crossfader = v; NativeAudioEngine.setCrossfader(v) },
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-            2 -> FxScreen(state = fxState, onChange = { fxState = it }, modifier = Modifier.fillMaxWidth().weight(1f))
-            3 -> SamplerScreen(modifier = Modifier.fillMaxWidth().weight(1f))
-            4 -> LibraryScreen(
-                tracks = libraryTracks,
-                onAddTrack = { pickLibraryTrack.launch(arrayOf("audio/*")) },
-                onLoadToDeck = { idx, uri -> loadTrack(idx, uri); selectedTab = 0 },
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-            6 -> SmartDjScreen(
-                smartA = smartA, smartB = smartB,
-                onSyncAToB = { if (smartA.bpm > 0f && smartB.bpm > 0f) applyPitch(0, ((smartB.effectiveBpm / smartA.bpm) - 1f) * 100f) },
-                onSyncBToA = { if (smartA.bpm > 0f && smartB.bpm > 0f) applyPitch(1, ((smartA.effectiveBpm / smartB.bpm) - 1f) * 100f) },
-                onHotCueTap = { deckIdx, padIdx, clear ->
-                    val s = if (deckIdx == 0) smartA else smartB
-                    val cues = s.hotCues.toMutableList()
-                    if (clear) cues[padIdx] = null
-                    else if (cues[padIdx] != null) NativeAudioEngine.seekDeck(deckIdx, cues[padIdx]!! * sampleRate.toDouble())
-                    else cues[padIdx] = NativeAudioEngine.getDeckPositionFrames(deckIdx) / sampleRate.toDouble().coerceAtLeast(1.0)
-                    if (deckIdx == 0) smartA = s.copy(hotCues = cues) else smartB = s.copy(hotCues = cues)
-                },
-                onSetLoopBeats = { deckIdx, beats ->
-                    val s = if (deckIdx == 0) smartA else smartB
-                    val bpm = s.bpm.takeIf { it > 0f } ?: 120f
-                    val start = NativeAudioEngine.getDeckPositionFrames(deckIdx) / sampleRate.toDouble().coerceAtLeast(1.0)
-                    val next = s.copy(loopActive = true, loopStartSec = start, loopEndSec = start + (60.0 / bpm.toDouble()) * beats.toDouble())
-                    if (deckIdx == 0) smartA = next else smartB = next
-                },
-                onExitLoop = { deckIdx -> if (deckIdx == 0) smartA = smartA.copy(loopActive = false) else smartB = smartB.copy(loopActive = false) },
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-            5 -> RecordScreen(modifier = Modifier.fillMaxWidth().weight(1f))
-            7 -> SettingsScreen(
-                engineStatus = engineStatus,
-                sampleRate = sampleRate,
-                burstFrames = NativeAudioEngine.getFramesPerBurst(),
-                modifier = Modifier.fillMaxWidth().weight(1f)
-            )
-            else -> ModuleShellScreen(DjTabs[selectedTab], Modifier.fillMaxWidth().weight(1f))
-        }
-    }
-}
+        Spacer(modifier = Modifier.height(6.dp))
 
-@Composable
-private fun DeckPanel(
-    state: DeckUiState, sampleRate: Int,
-    onLoad: () -> Unit, onSync: () -> Unit, onTogglePlay: () -> Unit,
-    onCue: () -> Unit, onSetCue: () -> Unit, onSeek: (Float) -> Unit,
-    onScratchDeltaFrames: (Double) -> Unit, onVolumeChange: (Float) -> Unit,
-    onPitchChange: (Float) -> Unit, modifier: Modifier = Modifier
-) {
-    val progress = if (state.durationSec > 0.0) (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f) else 0f
-    val bpmText = if (state.bpm > 0f) " • ${"%.1f".format(state.bpm * (1f + state.pitchPercent / 100f))} BPM" else ""
-    Surface(modifier = modifier, color = PanelMetal, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, state.accent.copy(alpha = 0.65f))) {
-        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                JogWheel(positionFrames = state.positionSec * sampleRate.toDouble(), sampleRate = sampleRate, accent = state.accent, isPlaying = state.isPlaying, onScratchDeltaFrames = onScratchDeltaFrames, size = 48.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(state.label, color = state.accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedButton(onClick = onSync, border = BorderStroke(1.dp, state.accent), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
-                                Text("SYNC", color = state.accent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Button(onClick = onLoad, enabled = !state.isLoading, colors = ButtonDefaults.buttonColors(containerColor = state.accent, contentColor = Color.Black), contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(24.dp)) {
-                                Text(if (state.isLoading) "LOAD..." else "LOAD", fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
+        // Active Tab Content
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (selectedTab) {
+                0 -> Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DeckCard(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        label = "DECK A",
+                        accent = NeonRed,
+                        state = deckA,
+                        onSync = { syncDeck(0, 1) },
+                        onLoad = { loadLauncherA.launch(arrayOf("audio/*")) },
+                        onPlayPause = { togglePlay(0) },
+                        onCue = { jumpCue(0) },
+                        onSetCue = { setCue(0) },
+                        onVolumeChange = { v -> setDeckVol(0, v) },
+                        onPitchChange = { p -> setDeckPitch(0, p) },
+                        onSeek = { frac -> seekDeckFraction(0, frac) },
+                        onScratch = { delta -> scratchDeck(0, delta) }
+                    )
+                    MixerPanel(
+                        modifier = Modifier.width(128.dp).fillMaxHeight(),
+                        masterVolume = masterVolume,
+                        crossfader = crossfader,
+                        onMasterChange = { v ->
+                            masterVolume = v
+                            NativeAudioEngine.setMasterVolume(v)
+                        },
+                        onCrossfaderChange = { v -> onCrossfaderChanged(v) }
+                    )
+                    DeckCard(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        label = "DECK B",
+                        accent = DeckCyan,
+                        state = deckB,
+                        onSync = { syncDeck(1, 0) },
+                        onLoad = { loadLauncherB.launch(arrayOf("audio/*")) },
+                        onPlayPause = { togglePlay(1) },
+                        onCue = { jumpCue(1) },
+                        onSetCue = { setCue(1) },
+                        onVolumeChange = { v -> setDeckVol(1, v) },
+                        onPitchChange = { p -> setDeckPitch(1, p) },
+                        onSeek = { frac -> seekDeckFraction(1, frac) },
+                        onScratch = { delta -> scratchDeck(1, delta) }
+                    )
+                }
+
+                1 -> MixerScreen(
+                    deckAEq = deckAEq,
+                    deckBEq = deckBEq,
+                    masterVolume = masterVolume,
+                    crossfader = crossfader,
+                    onDeckAEqChange = { eq ->
+                        deckAEq = eq
+                        applyDeckEq(0, eq)
+                    },
+                    onDeckBEqChange = { eq ->
+                        deckBEq = eq
+                        applyDeckEq(1, eq)
+                    },
+                    onMasterChange = { v ->
+                        masterVolume = v
+                        NativeAudioEngine.setMasterVolume(v)
+                    },
+                    onCrossfaderChange = { v -> onCrossfaderChanged(v) }
+                )
+
+                2 -> FxScreen(fxState = fxState, onFxChange = { fxState = it })
+                3 -> SamplerScreen()
+                4 -> LibraryScreen(
+                    tracks = libraryTracks,
+                    onAddTrack = { libraryPicker.launch(arrayOf("audio/*")) },
+                    onLoadDeckA = { track -> loadTrackToDeck(0, track.uri) },
+                    onLoadDeckB = { track -> loadTrackToDeck(1, track.uri) }
+                )
+                5 -> RecordScreen()
+                6 -> SmartDjScreen(
+                    deckA = smartA,
+                    deckB = smartB,
+                    onSyncAtoB = { syncDeck(0, 1) },
+                    onSyncBtoA = { syncDeck(1, 0) },
+                    onSmartAChange = { smartA = it },
+                    onSmartBChange = { smartB = it },
+                    onJumpFrame = { deckIdx, frame ->
+                        NativeAudioEngine.seekDeck(deckIdx, frame.toDouble())
                     }
-                    Text(state.error ?: state.title, color = if (state.error != null) DeckARed else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${formatTime(state.positionSec)} / ${formatTime(state.durationSec)}$bpmText", color = TextMuted, fontSize = 10.sp)
-                }
-            }
-            WaveformView(peaks = state.waveformPeaks, progress = progress, accent = state.accent, onSeek = onSeek, modifier = Modifier.height(28.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Button(onClick = onTogglePlay, colors = ButtonDefaults.buttonColors(containerColor = if (state.isPlaying) state.accent else PanelBorder, contentColor = TextPrimary), contentPadding = PaddingValues(0.dp), modifier = Modifier.weight(1f).height(28.dp)) {
-                    Text(if (state.isPlaying) "PAUSE" else "PLAY", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(onClick = onCue, border = BorderStroke(1.dp, state.accent), contentPadding = PaddingValues(0.dp), modifier = Modifier.weight(0.75f).height(28.dp)) { Text("CUE", color = state.accent, fontSize = 10.sp) }
-                OutlinedButton(onClick = onSetCue, border = BorderStroke(1.dp, PanelBorder), contentPadding = PaddingValues(0.dp), modifier = Modifier.weight(0.85f).height(28.dp)) { Text("SET CUE", color = TextPrimary, fontSize = 8.5.sp) }
-            }
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("VOL", color = TextMuted, fontSize = 9.sp); Text("${(state.volume * 100).roundToInt()}%", color = TextPrimary, fontSize = 9.sp) }
-                Slider(value = state.volume, onValueChange = onVolumeChange, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = state.accent, activeTrackColor = state.accent, inactiveTrackColor = PanelBorder), modifier = Modifier.height(18.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("PITCH", color = TextMuted, fontSize = 9.sp); Text("${if (state.pitchPercent > 0f) "+" else ""}${"%.1f".format(state.pitchPercent)}%", color = TextPrimary, fontSize = 9.sp) }
-                Slider(value = state.pitchPercent, onValueChange = onPitchChange, valueRange = -12f..12f, colors = SliderDefaults.colors(thumbColor = state.accent, activeTrackColor = state.accent, inactiveTrackColor = PanelBorder), modifier = Modifier.height(18.dp))
+                )
+                7 -> SettingsScreen(engineStatus = engineStatus)
             }
         }
-    }
-}
-
-@Composable
-private fun MixerPanel(masterVolume: Float, crossfader: Float, onMasterVolumeChange: (Float) -> Unit, onCrossfaderChange: (Float) -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, color = PanelMetal, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, PanelBorder)) {
-        Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("MIXER", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("MASTER", color = TextMuted, fontSize = 9.sp); Text("${(masterVolume * 100).roundToInt()}%", color = TextPrimary, fontSize = 9.sp) }
-                Slider(value = masterVolume, onValueChange = onMasterVolumeChange, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = DeckARed, activeTrackColor = DeckARed, inactiveTrackColor = PanelBorder), modifier = Modifier.height(20.dp))
-            }
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("A", color = DeckARed, fontSize = 9.sp, fontWeight = FontWeight.Bold); Text("XFADER", color = TextMuted, fontSize = 9.sp); Text("B", color = DeckBCyan, fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-                Slider(value = crossfader, onValueChange = onCrossfaderChange, valueRange = -1f..1f, colors = SliderDefaults.colors(thumbColor = TextPrimary, activeTrackColor = DeckBCyan, inactiveTrackColor = DeckARed), modifier = Modifier.height(20.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModuleShellScreen(title: String, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, color = PanelMetal, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, PanelBorder)) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("$title — Coming in Next Phase", color = TextMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
 private fun formatTime(seconds: Double): String {
-    val safe = seconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-    val t = safe.roundToInt()
-    return "%02d:%02d".format(t / 60, t % 60)
+    val safe = seconds.coerceAtLeast(0.0).toInt()
+    val m = safe / 60
+    val s = safe % 60
+    return "%02d:%02d".format(m, s)
 }
