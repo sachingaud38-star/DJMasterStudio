@@ -367,9 +367,7 @@ private fun DeckPanel(
         border = BorderStroke(1.dp, state.accent.copy(alpha = 0.65f))
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(10.dp),
+            modifier = Modifier.fillMaxSize().padding(10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -377,27 +375,15 @@ private fun DeckPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = state.label,
-                    color = state.accent,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                Text(state.label, color = state.accent, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
                 Button(
                     onClick = onLoad,
                     enabled = !state.isLoading,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = state.accent,
-                        contentColor = Color.Black
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = state.accent, contentColor = Color.Black),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     modifier = Modifier.height(28.dp)
                 ) {
-                    Text(
-                        text = if (state.isLoading) "LOADING" else "LOAD",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(if (state.isLoading) "LOADING" else "LOAD", fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -410,74 +396,45 @@ private fun DeckPanel(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "${formatTime(state.positionSec)} / ${formatTime(state.durationSec)}",
-                    color = TextMuted,
-                    fontSize = 11.sp
-                )
-                val progress = if (state.durationSec > 0.0) {
-                    (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f)
-                } else 0f
+                Text("${formatTime(state.positionSec)} / ${formatTime(state.durationSec)}", color = TextMuted, fontSize = 11.sp)
+                val progress = if (state.durationSec > 0.0) (state.positionSec / state.durationSec).toFloat().coerceIn(0f, 1f) else 0f
                 Slider(
                     value = progress,
                     onValueChange = onSeek,
-                    colors = SliderDefaults.colors(
-                        thumbColor = state.accent,
-                        activeTrackColor = state.accent,
-                        inactiveTrackColor = PanelBorder
-                    ),
+                    colors = SliderDefaults.colors(thumbColor = state.accent, activeTrackColor = state.accent, inactiveTrackColor = PanelBorder),
                     modifier = Modifier.height(24.dp)
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(
                     onClick = onTogglePlay,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.isPlaying) state.accent else PanelBorder,
-                        contentColor = TextPrimary
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (state.isPlaying) state.accent else PanelBorder, contentColor = TextPrimary),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
+                    modifier = Modifier.weight(1f).height(34.dp)
                 ) {
-                    Text(
-                        text = if (state.isPlaying) "PAUSE" else "PLAY",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text(if (state.isPlaying) "PAUSE" else "PLAY", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = onCue,
                     border = BorderStroke(1.dp, state.accent),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier
-                        .weight(0.8f)
-                        .height(34.dp)
+                    modifier = Modifier.weight(0.8f).height(34.dp)
                 ) {
-                    Text(text = "CUE", color = state.accent, fontSize = 11.sp)
+                    Text("CUE", color = state.accent, fontSize = 11.sp)
                 }
                 OutlinedButton(
                     onClick = onSetCue,
                     border = BorderStroke(1.dp, PanelBorder),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .height(34.dp)
+                    modifier = Modifier.weight(0.9f).height(34.dp)
                 ) {
-                    Text(text = "SET CUE", color = TextPrimary, fontSize = 9.sp)
+                    Text("SET CUE", color = TextPrimary, fontSize = 9.sp)
                 }
             }
 
             Column {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("VOL", color = TextMuted, fontSize = 10.sp)
                     Text("${(state.volume * 100).roundToInt()}%", color = TextPrimary, fontSize = 10.sp)
                 }
@@ -485,13 +442,92 @@ private fun DeckPanel(
                     value = state.volume,
                     onValueChange = onVolumeChange,
                     valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = state.accent,
-                        activeTrackColor = state.accent,
-                        inactiveTrackColor = PanelBorder
-                    ),
+                    colors = SliderDefaults.colors(thumbColor = state.accent, activeTrackColor = state.accent, inactiveTrackColor = PanelBorder),
                     modifier = Modifier.height(22.dp)
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                Row(
-      
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("PITCH", color = TextMuted, fontSize = 10.sp)
+                    val sign = if (state.pitchPercent > 0f) "+" else ""
+                    Text("$sign${"%.1f".format(state.pitchPercent)}%", color = TextPrimary, fontSize = 10.sp)
+                }
+                Slider(
+                    value = state.pitchPercent,
+                    onValueChange = onPitchChange,
+                    valueRange = -12f..12f,
+                    colors = SliderDefaults.colors(thumbColor = state.accent, activeTrackColor = state.accent, inactiveTrackColor = PanelBorder),
+                    modifier = Modifier.height(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MixerPanel(
+    masterVolume: Float,
+    crossfader: Float,
+    onMasterVolumeChange: (Float) -> Unit,
+    onCrossfaderChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        color = PanelMetal,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, PanelBorder)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("MIXER", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("MASTER", color = TextMuted, fontSize = 10.sp)
+                    Text("${(masterVolume * 100).roundToInt()}%", color = TextPrimary, fontSize = 10.sp)
+                }
+                Slider(
+                    value = masterVolume,
+                    onValueChange = onMasterVolumeChange,
+                    valueRange = 0f..1f,
+                    colors = SliderDefaults.colors(thumbColor = DeckARed, activeTrackColor = DeckARed, inactiveTrackColor = PanelBorder)
+                )
+            }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("A", color = DeckARed, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("XFADER", color = TextMuted, fontSize = 10.sp)
+                    Text("B", color = DeckBCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+                Slider(
+                    value = crossfader,
+                    onValueChange = onCrossfaderChange,
+                    valueRange = -1f..1f,
+                    colors = SliderDefaults.colors(thumbColor = TextPrimary, activeTrackColor = DeckBCyan, inactiveTrackColor = DeckARed)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModuleShellScreen(title: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = PanelMetal,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, PanelBorder)
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("$title — Coming in Next Phase", color = TextMuted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+private fun formatTime(seconds: Double): String {
+    val safe = seconds.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+    val total = safe.roundToInt()
+    return "%02d:%02d".format(total / 60, total % 60)
+}
