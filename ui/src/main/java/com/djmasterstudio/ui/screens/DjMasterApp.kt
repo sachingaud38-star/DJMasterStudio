@@ -255,6 +255,13 @@ fun DjMasterApp() {
                 onExitLoop = { deckIdx -> if (deckIdx == 0) smartA = smartA.copy(loopActive = false) else smartB = smartB.copy(loopActive = false) },
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
+            5 -> RecordScreen(modifier = Modifier.fillMaxWidth().weight(1f))
+            7 -> SettingsScreen(
+                engineStatus = engineStatus,
+                sampleRate = sampleRate,
+                burstFrames = NativeAudioEngine.getFramesPerBurst(),
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
             else -> ModuleShellScreen(DjTabs[selectedTab], Modifier.fillMaxWidth().weight(1f))
         }
     }
