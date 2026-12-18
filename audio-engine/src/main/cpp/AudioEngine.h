@@ -1,27 +1,35 @@
 #pragma once
 
-#include <oboe/Oboe.h>
 #include <atomic>
 #include <cstdint>
 #include <memory>
+
+#include <oboe/Oboe.h>
 
 #include "DeckEngine.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
 public:
-    AudioEngine();
-    ~AudioEngine() override;
-
     bool start();
     void stop();
 
-    int32_t getSampleRate() const { return sampleRate_.load(std::memory_order_acquire); }
-    int32_t getFramesPerBurst() const { return framesPerBurst_.load(std::memory_order_acquire); }
-    bool isRunning() const { return running_.load(std::memory_order_acquire); }
-    int32_t getAudioApi() const { return audioApi_.load(std::memory_order_acquire); }
+    int32_t getSampleRate() const;
+    int32_t getFramesPerBurst() const;
+    int32_t getAudioApi() const; // 1 = AAudio, 2 = OpenSL ES, 0 = Stopped
 
-    DeckEngine& getDeck(int deckIndex) { return deckIndex == 0 ? deckA_ : deckB_; }
+    void loadDeckPcm(int32_t deckIndex, const float* interleavedStereo, int32_t frameCount);
+    void setDeckPlaying(int32_t deckIndex, bool playing);
+    bool isDeckPlaying(int32_t deckIndex) const;
+    void setDeckVolume(int32_t deckIndex, float volume);
+    void setDeckGain(int32_t deckIndex, float gainLinear);
+    void setDeckEq(int32_t deckIndex, float lowDb, float midDb, float highDb);
+    void setDeckPlaybackRate(int32_t deckIndex, double rate);
+    void seekDeck(int32_t deckIndex, double frame);
+    void setDeckCue(int32_t deckIndex, double frame);
+    void jumpToDeckCue(int32_t deckIndex);
+    double getDeckPositionFrames(int32_t deckIndex) const;
+    int64_t getDeckTotalFrames(int32_t deckIndex) const;
 
     void setCrossfader(float value);
     void setMasterVolume(float value);
@@ -38,20 +46,16 @@ public:
     ) override;
 
 private:
-    static inline float softLimit(float x);
-
+    DeckEngine decks_[2];
     std::shared_ptr<oboe::AudioStream> stream_;
-    DeckEngine deckA_;
-    DeckEngine deckB_;
 
-    std::atomic<bool> running_{false};
     std::atomic<int32_t> sampleRate_{48000};
-    std::atomic<int32_t> framesPerBurst_{256};
-    std::atomic<int32_t> audioApi_{0}; // 1 = AAudio, 2 = OpenSL ES
+    std::atomic<int32_t> framesPerBurst_{192};
+    std::atomic<int32_t> audioApi_{0};
+    std::atomic<float> crossfader_{0.0f};   // -1.0 (A) to +1.0 (B)
+    std::atomic<float> masterVolume_{0.85f};
+    std::atomic<bool> isRunning_{false};
 
-    std::atomic<float> targetCrossfader_{0.5f}; // 0.0 = Deck A, 1.0 = Deck B
-    std::atomic<float> targetMasterVolume_{0.9f};
-
-    float currentCrossfader_{0.5f};
-    float currentMasterVolume_{0.9f};
+    bool openStream();
+    static inline float softLimit(float x);
 };

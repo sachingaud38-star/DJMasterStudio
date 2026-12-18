@@ -1,89 +1,150 @@
 #include "AudioEngine.h"
 
-#include <android/log.h>
+#include <algorithm>
 #include <cmath>
 
 namespace {
-constexpr char kLogTag[] = "DjAudioEngine";
-constexpr float kHalfPi = 1.57079632679f;
-}
+constexpr float kHalfPi = 1.5707963267948966f;
+constexpr int32_t kNumDecks = 2;
 
-AudioEngine::AudioEngine() = default;
-
-AudioEngine::~AudioEngine() {
-    stop();
+inline bool isValidDeck(int32_t deckIndex) {
+    return deckIndex >= 0 && deckIndex < kNumDecks;
 }
+} // namespace
 
 bool AudioEngine::start() {
-    if (running_.load(std::memory_order_acquire) && stream_) {
+    if (isRunning_.load(std::memory_order_relaxed) && stream_) {
         return true;
     }
-
-    oboe::AudioStreamBuilder builder;
-    builder.setDirection(oboe::Direction::Output)
-           ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-           ->setSharingMode(oboe::SharingMode::Shared)
-           ->setFormat(oboe::AudioFormat::Float)
-           ->setChannelCount(oboe::ChannelCount::Stereo)
-           ->setDataCallback(this)
-           ->setErrorCallback(this);
-
-    oboe::Result result = builder.openStream(stream_);
-    if (result != oboe::Result::OK || !stream_) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "openStream failed: %s", oboe::convertToText(result));
-        running_.store(false, std::memory_order_release);
-        return false;
-    }
-
-    sampleRate_.store(stream_->getSampleRate(), std::memory_order_release);
-    framesPerBurst_.store(stream_->getFramesPerBurst(), std::memory_order_release);
-    audioApi_.store(stream_->getAudioApi() == oboe::AudioApi::AAudio ? 1 : 2, std::memory_order_release);
-
-    result = stream_->requestStart();
-    if (result != oboe::Result::OK) {
-        __android_log_print(ANDROID_LOG_ERROR, kLogTag, "requestStart failed: %s", oboe::convertToText(result));
-        stream_->close();
-        stream_.reset();
-        running_.store(false, std::memory_order_release);
-        return false;
-    }
-
-    running_.store(true, std::memory_order_release);
-    __android_log_print(
-        ANDROID_LOG_INFO,
-        kLogTag,
-        "Started Oboe stream: %d Hz, burst=%d, api=%s",
-        getSampleRate(),
-        getFramesPerBurst(),
-        getAudioApi() == 1 ? "AAudio" : "OpenSLES"
-    );
-    return true;
+    return openStream();
 }
 
 void AudioEngine::stop() {
-    running_.store(false, std::memory_order_release);
+    isRunning_.store(false, std::memory_order_relaxed);
     if (stream_) {
         stream_->stop();
         stream_->close();
         stream_.reset();
     }
+    audioApi_.store(0, std::memory_order_relaxed);
+}
+
+bool AudioEngine::openStream() {
+    oboe::AudioStreamBuilder builder;
+    builder.setDirection(oboe::Direction::Output)
+        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
+        ->setSharingMode(oboe::SharingMode::Shared)
+        ->setFormat(oboe::AudioFormat::Float)
+        ->setChannelCount(oboe::ChannelCount::Stereo)
+        ->setDataCallback(this)
+        ->setErrorCallback(this);
+
+    std::shared_ptr<oboe::AudioStream> newStream;
+    const oboe::Result openResult = builder.openStream(newStream);
+    if (openResult != oboe::Result::OK || !newStream) {
+        audioApi_.store(0, std::memory_order_relaxed);
+        return false;
+    }
+
+    sampleRate_.store(newStream->getSampleRate(), std::memory_order_relaxed);
+    framesPerBurst_.store(newStream->getFramesPerBurst(), std::memory_order_relaxed);
+    const auto api = newStream->getAudioApi();
+    audioApi_.store(
+        api == oboe::AudioApi::AAudio ? 1 : (api == oboe::AudioApi::OpenSLES ? 2 : 0),
+        std::memory_order_relaxed
+    );
+
+    const oboe::Result startResult = newStream->requestStart();
+    if (startResult != oboe::Result::OK) {
+        newStream->close();
+        audioApi_.store(0, std::memory_order_relaxed);
+        return false;
+    }
+
+    stream_ = std::move(newStream);
+    isRunning_.store(true, std::memory_order_relaxed);
+    return true;
+}
+
+int32_t AudioEngine::getSampleRate() const {
+    return sampleRate_.load(std::memory_order_relaxed);
+}
+
+int32_t AudioEngine::getFramesPerBurst() const {
+    return framesPerBurst_.load(std::memory_order_relaxed);
+}
+
+int32_t AudioEngine::getAudioApi() const {
+    return audioApi_.load(std::memory_order_relaxed);
+}
+
+void AudioEngine::loadDeckPcm(int32_t deckIndex, const float* interleavedStereo, int32_t frameCount) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].loadPcm(interleavedStereo, frameCount);
+}
+
+void AudioEngine::setDeckPlaying(int32_t deckIndex, bool playing) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].setPlaying(playing);
+}
+
+bool AudioEngine::isDeckPlaying(int32_t deckIndex) const {
+    if (!isValidDeck(deckIndex)) return false;
+    return decks_[deckIndex].isPlaying();
+}
+
+void AudioEngine::setDeckVolume(int32_t deckIndex, float volume) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].setVolume(volume);
+}
+
+void AudioEngine::setDeckGain(int32_t deckIndex, float gainLinear) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].setGain(gainLinear);
+}
+
+void AudioEngine::setDeckEq(int32_t deckIndex, float lowDb, float midDb, float highDb) {
+    if (!isValidDeck(deckIndex)) return;
+    const float sr = static_cast<float>(sampleRate_.load(std::memory_order_relaxed));
+    decks_[deckIndex].setEq(sr, lowDb, midDb, highDb);
+}
+
+void AudioEngine::setDeckPlaybackRate(int32_t deckIndex, double rate) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].setPlaybackRate(rate);
+}
+
+void AudioEngine::seekDeck(int32_t deckIndex, double frame) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].seek(frame);
+}
+
+void AudioEngine::setDeckCue(int32_t deckIndex, double frame) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].setCue(frame);
+}
+
+void AudioEngine::jumpToDeckCue(int32_t deckIndex) {
+    if (!isValidDeck(deckIndex)) return;
+    decks_[deckIndex].jumpToCue();
+}
+
+double AudioEngine::getDeckPositionFrames(int32_t deckIndex) const {
+    if (!isValidDeck(deckIndex)) return 0.0;
+    return decks_[deckIndex].getPositionFrames();
+}
+
+int64_t AudioEngine::getDeckTotalFrames(int32_t deckIndex) const {
+    if (!isValidDeck(deckIndex)) return 0;
+    return decks_[deckIndex].getTotalFrames();
 }
 
 void AudioEngine::setCrossfader(float value) {
-    float clamped = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
-    targetCrossfader_.store(clamped, std::memory_order_release);
+    crossfader_.store(std::clamp(value, -1.0f, 1.0f), std::memory_order_relaxed);
 }
 
 void AudioEngine::setMasterVolume(float value) {
-    float clamped = value < 0.0f ? 0.0f : (value > 1.5f ? 1.5f : value);
-    targetMasterVolume_.store(clamped, std::memory_order_release);
-}
-
-inline float AudioEngine::softLimit(float x) {
-    // Transparent below 0.9, smooth soft saturation above 0.9 to prevent digital clipping
-    const float absX = std::fabs(x);
-    if (absX <= 0.9f) return x;
-    return std::tanh(x) * 0.98f;
+    masterVolume_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
 oboe::DataCallbackResult AudioEngine::onAudioReady(
@@ -92,40 +153,10 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     int32_t numFrames
 ) {
     auto* out = static_cast<float*>(audioData);
-    const float targetXf = targetCrossfader_.load(std::memory_order_relaxed);
-    const float targetMaster = targetMasterVolume_.load(std::memory_order_relaxed);
+    const float xf = crossfader_.load(std::memory_order_relaxed);
+    const float t = (xf + 1.0f) * 0.5f;
+    const float gainA = std::cos(t * kHalfPi);
+    const float gainB = std::sin(t * kHalfPi);
+    const float master = masterVolume_.load(std::memory_order_relaxed);
 
-    for (int32_t i = 0; i < numFrames; ++i) {
-        currentCrossfader_ += (targetXf - currentCrossfader_) * 0.005f;
-        currentMasterVolume_ += (targetMaster - currentMasterVolume_) * 0.005f;
-
-        // Constant-power crossfader curve
-        const float gainA = std::cos(currentCrossfader_ * kHalfPi);
-        const float gainB = std::sin(currentCrossfader_ * kHalfPi);
-
-        float aL = 0.0f, aR = 0.0f;
-        float bL = 0.0f, bR = 0.0f;
-        deckA_.renderFrame(aL, aR);
-        deckB_.renderFrame(bL, bR);
-
-        const float mixL = (aL * gainA + bL * gainB) * currentMasterVolume_;
-        const float mixR = (aR * gainA + bR * gainB) * currentMasterVolume_;
-
-        out[i * 2] = softLimit(mixL);
-        out[i * 2 + 1] = softLimit(mixR);
-    }
-
-    return oboe::DataCallbackResult::Continue;
-}
-
-void AudioEngine::onErrorAfterClose(
-    oboe::AudioStream* /*audioStream*/,
-    oboe::Result error
-) {
-    __android_log_print(ANDROID_LOG_WARN, kLogTag, "Stream disconnected: %s", oboe::convertToText(error));
-    if (error == oboe::Result::ErrorDisconnected && running_.load(std::memory_order_acquire)) {
-        stream_.reset();
-        running_.store(false, std::memory_order_release);
-        start();
-    }
-}
+    for (int32_t i = 0; i < numFrames;

@@ -1,17 +1,16 @@
 #include <jni.h>
-#include <cstdint>
 
 #include "AudioEngine.h"
 
 namespace {
 AudioEngine gEngine;
-}
+} // namespace
 
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeStart(JNIEnv*, jobject) {
-    return gEngine.start() ? JNI_TRUE : JNI_FALSE;
+    return static_cast<jboolean>(gEngine.start() ? JNI_TRUE : JNI_FALSE);
 }
 
 JNIEXPORT void JNICALL
@@ -21,136 +20,126 @@ Java_com_djmasterstudio_audio_NativeAudioEngine_nativeStop(JNIEnv*, jobject) {
 
 JNIEXPORT jint JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeGetSampleRate(JNIEnv*, jobject) {
-    return gEngine.getSampleRate();
+    return static_cast<jint>(gEngine.getSampleRate());
 }
 
 JNIEXPORT jint JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeGetFramesPerBurst(JNIEnv*, jobject) {
-    return gEngine.getFramesPerBurst();
+    return static_cast<jint>(gEngine.getFramesPerBurst());
 }
 
 JNIEXPORT jint JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeGetAudioApi(JNIEnv*, jobject) {
-    return gEngine.getAudioApi();
+    return static_cast<jint>(gEngine.getAudioApi());
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeLoadDeckPcm(
-    JNIEnv* env,
-    jobject,
-    jint deckIndex,
-    jfloatArray interleavedPcm,
-    jint frameCount
+    JNIEnv* env, jobject, jint deckIndex, jfloatArray interleavedPcm, jint frameCount
 ) {
     if (!interleavedPcm || frameCount <= 0) return;
-    jfloat* samples = env->GetFloatArrayElements(interleavedPcm, nullptr);
-    if (!samples) return;
-    gEngine.getDeck(deckIndex).loadPcm(samples, static_cast<int64_t>(frameCount));
-    env->ReleaseFloatArrayElements(interleavedPcm, samples, JNI_ABORT);
+    jfloat* data = env->GetFloatArrayElements(interleavedPcm, nullptr);
+    if (!data) return;
+    gEngine.loadDeckPcm(static_cast<int32_t>(deckIndex), data, static_cast<int32_t>(frameCount));
+    env->ReleaseFloatArrayElements(interleavedPcm, data, JNI_ABORT);
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetDeckPlaying(
-    JNIEnv*,
-    jobject,
-    jint deckIndex,
-    jboolean playing
+    JNIEnv*, jobject, jint deckIndex, jboolean playing
 ) {
-    gEngine.getDeck(deckIndex).setPlaying(playing == JNI_TRUE);
+    gEngine.setDeckPlaying(static_cast<int32_t>(deckIndex), playing == JNI_TRUE);
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeIsDeckPlaying(
-    JNIEnv*,
-    jobject,
-    jint deckIndex
+    JNIEnv*, jobject, jint deckIndex
 ) {
-    return gEngine.getDeck(deckIndex).isPlaying() ? JNI_TRUE : JNI_FALSE;
+    return static_cast<jboolean>(
+        gEngine.isDeckPlaying(static_cast<int32_t>(deckIndex)) ? JNI_TRUE : JNI_FALSE
+    );
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetDeckVolume(
-    JNIEnv*,
-    jobject,
-    jint deckIndex,
-    jfloat volume
+    JNIEnv*, jobject, jint deckIndex, jfloat volume
 ) {
-    gEngine.getDeck(deckIndex).setVolume(volume);
+    gEngine.setDeckVolume(static_cast<int32_t>(deckIndex), static_cast<float>(volume));
+}
+
+JNIEXPORT void JNICALL
+Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetDeckGain(
+    JNIEnv*, jobject, jint deckIndex, jfloat gainLinear
+) {
+    gEngine.setDeckGain(static_cast<int32_t>(deckIndex), static_cast<float>(gainLinear));
+}
+
+JNIEXPORT void JNICALL
+Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetDeckEq(
+    JNIEnv*, jobject, jint deckIndex, jfloat lowDb, jfloat midDb, jfloat highDb
+) {
+    gEngine.setDeckEq(
+        static_cast<int32_t>(deckIndex),
+        static_cast<float>(lowDb),
+        static_cast<float>(midDb),
+        static_cast<float>(highDb)
+    );
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetDeckPlaybackRate(
-    JNIEnv*,
-    jobject,
-    jint deckIndex,
-    jdouble rate
+    JNIEnv*, jobject, jint deckIndex, jdouble rate
 ) {
-    gEngine.getDeck(deckIndex).setPlaybackRate(rate);
+    gEngine.setDeckPlaybackRate(static_cast<int32_t>(deckIndex), static_cast<double>(rate));
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSeekDeck(
-    JNIEnv*,
-    jobject,
-    jint deckIndex,
-    jdouble frame
+    JNIEnv*, jobject, jint deckIndex, jdouble frame
 ) {
-    gEngine.getDeck(deckIndex).seekToFrame(frame);
+    gEngine.seekDeck(static_cast<int32_t>(deckIndex), static_cast<double>(frame));
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetDeckCue(
-    JNIEnv*,
-    jobject,
-    jint deckIndex,
-    jdouble frame
+    JNIEnv*, jobject, jint deckIndex, jdouble frame
 ) {
-    gEngine.getDeck(deckIndex).setCueFrame(frame);
+    gEngine.setDeckCue(static_cast<int32_t>(deckIndex), static_cast<double>(frame));
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeJumpToDeckCue(
-    JNIEnv*,
-    jobject,
-    jint deckIndex
+    JNIEnv*, jobject, jint deckIndex
 ) {
-    gEngine.getDeck(deckIndex).jumpToCue();
+    gEngine.jumpToDeckCue(static_cast<int32_t>(deckIndex));
 }
 
 JNIEXPORT jdouble JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeGetDeckPositionFrames(
-    JNIEnv*,
-    jobject,
-    jint deckIndex
+    JNIEnv*, jobject, jint deckIndex
 ) {
-    return gEngine.getDeck(deckIndex).getPositionFrames();
+    return static_cast<jdouble>(gEngine.getDeckPositionFrames(static_cast<int32_t>(deckIndex)));
 }
 
 JNIEXPORT jlong JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeGetDeckTotalFrames(
-    JNIEnv*,
-    jobject,
-    jint deckIndex
+    JNIEnv*, jobject, jint deckIndex
 ) {
-    return static_cast<jlong>(gEngine.getDeck(deckIndex).getTotalFrames());
+    return static_cast<jlong>(gEngine.getDeckTotalFrames(static_cast<int32_t>(deckIndex)));
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetCrossfader(
-    JNIEnv*,
-    jobject,
-    jfloat value
+    JNIEnv*, jobject, jfloat value
 ) {
-    gEngine.setCrossfader(value);
+    gEngine.setCrossfader(static_cast<float>(value));
 }
 
 JNIEXPORT void JNICALL
 Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetMasterVolume(
-    JNIEnv*,
-    jobject,
-    jfloat value
+    JNIEnv*, jobject, jfloat value
 ) {
-    gEngine.setMasterVolume(value);
+    gEngine.setMasterVolume(static_cast<float>(value));
 }
 
-}
+} // extern "C"

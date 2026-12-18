@@ -1,6 +1,12 @@
 package com.djmasterstudio.ui.screens
 
 import android.net.Uri
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -92,6 +98,30 @@ fun DjMasterApp() {
 
     var deckA by remember { mutableStateOf(DeckUiState(0, "DECK A", DeckARed)) }
     var deckB by remember { mutableStateOf(DeckUiState(1, "DECK B", DeckBCyan)) }
+    var eqA by remember { mutableStateOf(DeckEqState()) }
+    var eqB by remember { mutableStateOf(DeckEqState()) }
+
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                    NativeAudioEngine.setDeckPlaying(0, false)
+                    NativeAudioEngine.setDeckPlaying(1, false)
+                    deckA = deckA.copy(isPlaying = false)
+                    deckB = deckB.copy(isPlaying = false)
+                }
+            }
+        }
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            context.registerReceiver(receiver, filter)
+        }
+        onDispose {
+            try { context.unregisterReceiver(receiver) } catch (_: Throwable) {}
+        }
+    }
 
     DisposableEffect(Unit) {
         val started = NativeAudioEngine.start()
@@ -337,12 +367,38 @@ fun DjMasterApp() {
                         .fillMaxHeight()
                 )
             }
+        } else if (selectedTab == 1) {
+            MixerScreen(
+                eqA = eqA,
+                eqB = eqB,
+                masterVolume = masterVolume,
+                crossfader = crossfader,
+                onEqAChange = { next ->
+                    eqA = next
+                    NativeAudioEngine.setDeckGain(0, next.gain)
+                    NativeAudioEngine.setDeckEq(0, next.lowDb, next.midDb, next.highDb)
+                },
+                onEqBChange = { next ->
+                    eqB = next
+                    NativeAudioEngine.setDeckGain(1, next.gain)
+                    NativeAudioEngine.setDeckEq(1, next.lowDb, next.midDb, next.highDb)
+                },
+                onMasterVolumeChange = { v ->
+                    masterVolume = v
+                    NativeAudioEngine.setMasterVolume(v)
+                },
+                onCrossfaderChange = { v ->
+                    crossfader = v
+                    NativeAudioEngine.setCrossfader(v)
+                },
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
         } else {
             ModuleShellScreen(
                 title = DjTabs[selectedTab],
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            )
+        }
             )
         }
     }

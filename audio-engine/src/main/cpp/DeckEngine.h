@@ -1,160 +1,152 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <vector>
+
+#include "BiquadFilter.h"
+
+struct PcmBuffer {
+    std::vector<float> samples; // interleaved stereo: L, R, L, R...
+    int64_t frameCount = 0;
+};
 
 class DeckEngine {
 public:
-    struct PcmBuffer {
-        std::vector<float> interleaved;
-        int64_t frameCount = 0;
-    };
+    void loadPcm(const float* interleavedStereo, int32_t frameCount) {
+        if (!interleavedStereo || frameCount <= 0) return;
 
-    DeckEngine() = default;
+        auto next = std::make_shared<PcmBuffer>();
+        next->frameCount = static_cast<int64_t>(frameCount);
+        next->samples.assign(
+            interleavedStereo,
+            interleavedStereo + (next->frameCount * 2)
+        );
 
-    ~DeckEngine() {
-        delete activeBuffer_.exchange(nullptr, std::memory_order_acq_rel);
-        for (PcmBuffer* old : retiredBuffers_) {
-            delete old;
-        }
-        retiredBuffers_.clear();
-    }
-
-    // Called from non-RT worker thread after MediaCodec decoding
-    void loadPcm(const float* samples, int64_t frameCount) {
-        if (!samples || frameCount <= 0) return;
-
-        auto* next = new PcmBuffer();
-        next->frameCount = frameCount;
-        next->interleaved.assign(samples, samples + (frameCount * 2));
-
-        playing_.store(false, std::memory_order_release);
-        positionFrames_.store(0.0, std::memory_order_release);
-        cueFrame_.store(0.0, std::memory_order_release);
-
-        PcmBuffer* prev = activeBuffer_.exchange(next, std::memory_order_acq_rel);
-        if (prev) {
-            retiredBuffers_.push_back(prev);
-        }
-        // Keep only the most recent retired buffer briefly to prevent RT race
-        while (retiredBuffers_.size() > 2) {
-            delete retiredBuffers_.front();
-            retiredBuffers_.erase(retiredBuffers_.begin());
-        }
+        std::atomic_store(&buffer_, std::const_pointer_cast<const PcmBuffer>(next));
+        playing_.store(false, std::memory_order_relaxed);
+        positionFrames_.store(0.0, std::memory_order_relaxed);
+        cueFrames_.store(0.0, std::memory_order_relaxed);
+        totalFrames_.store(next->frameCount, std::memory_order_relaxed);
+        lowEq_.reset();
+        midEq_.reset();
+        highEq_.reset();
     }
 
     void setPlaying(bool playing) {
-        if (getTotalFrames() <= 0) {
-            playing_.store(false, std::memory_order_release);
-            return;
-        }
-        playing_.store(playing, std::memory_order_release);
+        playing_.store(playing, std::memory_order_relaxed);
     }
 
     bool isPlaying() const {
-        return playing_.load(std::memory_order_acquire);
+        return playing_.load(std::memory_order_relaxed);
     }
 
     void setVolume(float volume) {
-        float clamped = volume < 0.0f ? 0.0f : (volume > 1.5f ? 1.5f : volume);
-        targetVolume_.store(clamped, std::memory_order_release);
+        targetVolume_.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+    }
+
+    void setGain(float gainLinear) {
+        gain_.store(std::clamp(gainLinear, 0.0f, 2.0f), std::memory_order_relaxed);
+    }
+
+    void setEq(float sampleRate, float lowDb, float midDb, float highDb) {
+        const float sr = (sampleRate > 0.0f) ? sampleRate : 48000.0f;
+        lowEq_.setLowShelf(sr, 200.0f, std::clamp(lowDb, -18.0f, 12.0f));
+        midEq_.setPeaking(sr, 1000.0f, std::clamp(midDb, -18.0f, 12.0f), 0.75f);
+        highEq_.setHighShelf(sr, 4000.0f, std::clamp(highDb, -18.0f, 12.0f));
     }
 
     void setPlaybackRate(double rate) {
-        double clamped = rate < -4.0 ? -4.0 : (rate > 4.0 ? 4.0 : rate);
-        playbackRate_.store(clamped, std::memory_order_release);
+        playbackRate_.store(std::clamp(rate, 0.5, 1.5), std::memory_order_relaxed);
     }
 
-    void seekToFrame(double frame) {
-        int64_t total = getTotalFrames();
-        if (total <= 0) {
-            positionFrames_.store(0.0, std::memory_order_release);
-            return;
-        }
-        double clamped = frame < 0.0 ? 0.0 : (frame >= static_cast<double>(total) ? static_cast<double>(total - 1) : frame);
-        positionFrames_.store(clamped, std::memory_order_release);
+    void seek(double frame) {
+        const int64_t total = totalFrames_.load(std::memory_order_relaxed);
+        const double maxF = (total > 0) ? static_cast<double>(total - 1) : 0.0;
+        positionFrames_.store(std::clamp(frame, 0.0, maxF), std::memory_order_relaxed);
     }
 
-    void setCueFrame(double frame) {
-        int64_t total = getTotalFrames();
-        if (total <= 0) return;
-        double clamped = frame < 0.0 ? 0.0 : (frame >= static_cast<double>(total) ? static_cast<double>(total - 1) : frame);
-        cueFrame_.store(clamped, std::memory_order_release);
+    void setCue(double frame) {
+        const int64_t total = totalFrames_.load(std::memory_order_relaxed);
+        const double maxF = (total > 0) ? static_cast<double>(total - 1) : 0.0;
+        cueFrames_.store(std::clamp(frame, 0.0, maxF), std::memory_order_relaxed);
     }
 
     void jumpToCue() {
-        playing_.store(false, std::memory_order_release);
-        positionFrames_.store(cueFrame_.load(std::memory_order_acquire), std::memory_order_release);
+        positionFrames_.store(cueFrames_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
 
     double getPositionFrames() const {
-        return positionFrames_.load(std::memory_order_acquire);
+        return positionFrames_.load(std::memory_order_relaxed);
     }
 
     int64_t getTotalFrames() const {
-        const PcmBuffer* buf = activeBuffer_.load(std::memory_order_acquire);
-        return buf ? buf->frameCount : 0;
+        return totalFrames_.load(std::memory_order_relaxed);
     }
 
-    // Called ONLY on high-priority real-time audio thread (zero locks, zero allocs)
-    void renderFrame(float& outL, float& outR) {
-        // Smooth volume ramp to prevent clicks/zipper noise
-        const float target = targetVolume_.load(std::memory_order_relaxed);
-        currentVolume_ += (target - currentVolume_) * 0.005f;
+    inline void nextStereoFrame(float& outLeft, float& outRight) {
+        outLeft = 0.0f;
+        outRight = 0.0f;
 
         if (!playing_.load(std::memory_order_relaxed)) {
-            outL = 0.0f;
-            outR = 0.0f;
             return;
         }
 
-        const PcmBuffer* buf = activeBuffer_.load(std::memory_order_acquire);
-        if (!buf || buf->frameCount < 2) {
-            outL = 0.0f;
-            outR = 0.0f;
-            playing_.store(false, std::memory_order_release);
+        const auto buf = std::atomic_load(&buffer_);
+        if (!buf || buf->frameCount <= 1) {
+            playing_.store(false, std::memory_order_relaxed);
             return;
         }
 
         double pos = positionFrames_.load(std::memory_order_relaxed);
-        const double maxPos = static_cast<double>(buf->frameCount - 1);
-
-        if (pos < 0.0 || pos >= maxPos) {
-            outL = 0.0f;
-            outR = 0.0f;
-            playing_.store(false, std::memory_order_release);
-            positionFrames_.store(pos < 0.0 ? 0.0 : maxPos, std::memory_order_release);
+        const int64_t maxIdx = buf->frameCount - 1;
+        if (pos >= static_cast<double>(maxIdx)) {
+            playing_.store(false, std::memory_order_relaxed);
+            positionFrames_.store(static_cast<double>(maxIdx), std::memory_order_relaxed);
             return;
         }
 
-        const int64_t idx0 = static_cast<int64_t>(pos);
-        const int64_t idx1 = idx0 + 1 < buf->frameCount ? idx0 + 1 : idx0;
-        const float frac = static_cast<float>(pos - static_cast<double>(idx0));
+        const int64_t i0 = static_cast<int64_t>(pos);
+        const int64_t i1 = std::min(i0 + 1, maxIdx);
+        const float frac = static_cast<float>(pos - static_cast<double>(i0));
 
-        const float* data = buf->interleaved.data();
-        const float l0 = data[idx0 * 2];
-        const float r0 = data[idx0 * 2 + 1];
-        const float l1 = data[idx1 * 2];
-        const float r1 = data[idx1 * 2 + 1];
+        const float* data = buf->samples.data();
+        float l = data[i0 * 2] + (data[i1 * 2] - data[i0 * 2]) * frac;
+        float r = data[i0 * 2 + 1] + (data[i1 * 2 + 1] - data[i0 * 2 + 1]) * frac;
 
-        outL = (l0 + (l1 - l0) * frac) * currentVolume_;
-        outR = (r0 + (r1 - r0) * frac) * currentVolume_;
+        // Gain trim -> 3-Band EQ -> Smoothed Volume
+        const float gain = gain_.load(std::memory_order_relaxed);
+        l *= gain;
+        r *= gain;
 
-        pos += playbackRate_.load(std::memory_order_relaxed);
-        positionFrames_.store(pos, std::memory_order_relaxed);
+        lowEq_.processStereo(l, r);
+        midEq_.processStereo(l, r);
+        highEq_.processStereo(l, r);
+
+        const float targetVol = targetVolume_.load(std::memory_order_relaxed);
+        smoothedVolume_ += (targetVol - smoothedVolume_) * 0.004f;
+
+        outLeft = l * smoothedVolume_;
+        outRight = r * smoothedVolume_;
+
+        positionFrames_.store(pos + playbackRate_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
 
 private:
-    std::atomic<PcmBuffer*> activeBuffer_{nullptr};
-    std::vector<PcmBuffer*> retiredBuffers_;
-
+    std::shared_ptr<const PcmBuffer> buffer_;
     std::atomic<bool> playing_{false};
     std::atomic<double> positionFrames_{0.0};
-    std::atomic<double> cueFrame_{0.0};
-    std::atomic<float> targetVolume_{0.9f};
+    std::atomic<double> cueFrames_{0.0};
+    std::atomic<int64_t> totalFrames_{0};
     std::atomic<double> playbackRate_{1.0};
+    std::atomic<float> targetVolume_{0.85f};
+    std::atomic<float> gain_{1.0f};
+    float smoothedVolume_ = 0.85f;
 
-    float currentVolume_{0.9f};
+    StereoBiquadFilter lowEq_;
+    StereoBiquadFilter midEq_;
+    StereoBiquadFilter highEq_;
 };

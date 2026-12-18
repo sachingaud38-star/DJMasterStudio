@@ -30,6 +30,14 @@ object NativeAudioEngine {
         nativeSetDeckVolume(deckIndex, volume)
     }
 
+    fun setDeckGain(deckIndex: Int, gainLinear: Float) {
+        nativeSetDeckGain(deckIndex, gainLinear)
+    }
+
+    fun setDeckEq(deckIndex: Int, lowDb: Float, midDb: Float, highDb: Float) {
+        nativeSetDeckEq(deckIndex, lowDb, midDb, highDb)
+    }
+
     fun setDeckPlaybackRate(deckIndex: Int, rate: Double) {
         nativeSetDeckPlaybackRate(deckIndex, rate)
     }
@@ -61,6 +69,8 @@ object NativeAudioEngine {
     private external fun nativeSetDeckPlaying(deckIndex: Int, playing: Boolean)
     private external fun nativeIsDeckPlaying(deckIndex: Int): Boolean
     private external fun nativeSetDeckVolume(deckIndex: Int, volume: Float)
+    private external fun nativeSetDeckGain(deckIndex: Int, gainLinear: Float)
+    private external fun nativeSetDeckEq(deckIndex: Int, lowDb: Float, midDb: Float, highDb: Float)
     private external fun nativeSetDeckPlaybackRate(deckIndex: Int, rate: Double)
     private external fun nativeSeekDeck(deckIndex: Int, frame: Double)
     private external fun nativeSetDeckCue(deckIndex: Int, frame: Double)
