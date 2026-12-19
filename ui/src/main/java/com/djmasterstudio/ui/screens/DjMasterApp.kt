@@ -98,9 +98,9 @@ fun DjMasterApp() {
     }
 
     fun applyEq(i: Int, eq: DeckEqState) {
-        val gainLin = 10.0.pow(eq.gainDb / 20.0).toFloat()
-        NativeAudioEngine.setDeckGain(i, gainLin)
+        NativeAudioEngine.setDeckGain(i, eq.gain)
         NativeAudioEngine.setDeckEq(i, eq.lowDb, eq.midDb, eq.highDb)
+    }
     }
 
     fun syncDeck(targetIdx: Int, sourceIdx: Int) {
