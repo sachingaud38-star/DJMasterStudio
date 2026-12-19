@@ -64,6 +64,7 @@ private data class DeckUiState(
     val volume: Float = 0.85f,
     val pitchPercent: Float = 0f,
     val cueFrame: Double = 0.0,
+    val firstBeatSec: Double = 0.0,
     val peaks: FloatArray = FloatArray(0),
     val bass: FloatArray = FloatArray(0),
     val totalFrames: Long = 0L
@@ -118,12 +119,14 @@ fun DjMasterApp() {
         applyPitch(t, neededPct)
         if (alignPhase && getDeck(s).totalFrames > 0L && getDeck(t).totalFrames > 0L) {
             val srcBeatSec = 60.0 / src.effectiveBpm
-            val srcPosSec = NativeAudioEngine.getDeckPositionFrames(s) / sampleRate.toDouble()
-            val phase = ((srcPosSec % srcBeatSec) + srcBeatSec) % srcBeatSec / srcBeatSec
+            val srcPos = (NativeAudioEngine.getDeckPositionFrames(s) / sampleRate.toDouble()) - getDeck(s).firstBeatSec
+            val phase = ((srcPos % srcBeatSec) + srcBeatSec) % srcBeatSec / srcBeatSec
             val tgtEffBpm = tgt.bpm * (1.0 + neededPct / 100.0)
             val tgtBeatSec = 60.0 / tgtEffBpm
-            val tgtPosSec = NativeAudioEngine.getDeckPositionFrames(t) / sampleRate.toDouble()
-            val snapped = ((floor(tgtPosSec / tgtBeatSec) + phase) * tgtBeatSec).coerceIn(0.0, getDeck(t).durationSec)
+            val tgtOff = getDeck(t).firstBeatSec
+            val tgtPos = (NativeAudioEngine.getDeckPositionFrames(t) / sampleRate.toDouble()) - tgtOff
+            val snapped = (tgtOff + (floor(tgtPos / tgtBeatSec) + phase) * tgtBeatSec)
+                .coerceIn(0.0, getDeck(t).durationSec)
             NativeAudioEngine.seekDeck(t, snapped * sampleRate)
         }
     }
@@ -195,11 +198,11 @@ fun DjMasterApp() {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
                     val d = PcmDecoder.decode(context, uri, sampleRate)
-                    val bpm = BpmDetector.estimateBpm(d.interleavedStereo, sampleRate).bpm
-                    Triple(d, bpm, buildRgbWaveform(d.interleavedStereo, 110))
+                    val bpmRes = BpmDetector.estimateBpm(d.interleavedStereo, sampleRate)
+                    Triple(d, bpmRes, buildRgbWaveform(d.interleavedStereo, 110))
                 }
             }
-            res.onSuccess { (d, bpm, wave) ->
+            res.onSuccess { (d, bpmRes, wave) ->
                 NativeAudioEngine.loadDeckPcm(i, d.interleavedStereo, d.frameCount)
                 NativeAudioEngine.setDeckVolume(i, getDeck(i).volume)
                 NativeAudioEngine.setDeckCue(i, 0.0)
@@ -207,9 +210,10 @@ fun DjMasterApp() {
                     title = d.title, isLoading = false, error = null,
                     durationSec = d.durationSec, positionSec = 0.0,
                     cueFrame = 0.0, totalFrames = d.frameCount.toLong(),
+                    firstBeatSec = bpmRes.firstBeatSec,
                     peaks = wave.first, bass = wave.second, pitchPercent = 0f
                 ))
-                setSmart(i, SmartDeckState(bpm = bpm))
+                setSmart(i, SmartDeckState(bpm = bpmRes.bpm))
             }.onFailure { e -> setDeck(i, getDeck(i).copy(isLoading = false, error = e.message ?: "Load failed")) }
         }
     }

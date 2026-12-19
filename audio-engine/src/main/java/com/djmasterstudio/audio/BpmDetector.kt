@@ -1,91 +1,104 @@
 package com.djmasterstudio.audio
 
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.sqrt
+import kotlin.math.abs
+import kotlin.math.floor
 
 data class BpmResult(
     val bpm: Float,
-    val confidence: Float
+    val confidence: Float,
+    val firstBeatSec: Double = 0.0
 )
 
 object BpmDetector {
+
     fun estimateBpm(interleavedStereo: FloatArray, sampleRate: Int): BpmResult {
-        val sr = sampleRate.coerceAtLeast(8000)
         val totalFrames = interleavedStereo.size / 2
-        if (totalFrames < sr * 4) return BpmResult(120f, 0f)
+        if (totalFrames < sampleRate * 4 || sampleRate <= 0) {
+            return BpmResult(bpm = 0f, confidence = 0f, firstBeatSec = 0.0)
+        }
 
-        // Analyze up to first 60 seconds for fast mobile performance
-        val maxFrames = min(totalFrames, sr * 60)
-        val hop = max(1, sr / 100) // ~100 Hz energy envelope
-        val envSize = maxFrames / hop
-        if (envSize < 300) return BpmResult(120f, 0f)
+        // Analyze up to 60s for speed + accuracy, focused on low-end kick energy
+        val maxFrames = (sampleRate * 60).coerceAtMost(totalFrames)
+        val hop = (sampleRate / 100).coerceAtLeast(1) // ~10ms per envelope frame
+        val envLen = maxFrames / hop
+        if (envLen < 400) return BpmResult(0f, 0f, 0.0)
 
-        // Low-pass + RMS energy envelope (focuses on kick/bass beats)
-        val env = FloatArray(envSize)
+        val bassEnv = FloatArray(envLen)
+        val onset = FloatArray(envLen)
         var lp = 0f
-        val lpAlpha = 0.03f
-        for (i in 0 until envSize) {
+        var prevBass = 0f
+
+        for (i in 0 until envLen) {
             val start = i * hop
-            val end = min(maxFrames, start + hop)
-            var sumSq = 0.0
-            var count = 0
-            var f = start
-            while (f < end) {
-                val mono = 0.5f * (interleavedStereo[f * 2] + interleavedStereo[f * 2 + 1])
-                lp += lpAlpha * (mono - lp)
-                sumSq += (lp * lp).toDouble()
-                count++
-                f += 2
+            val end = (start + hop).coerceAtMost(maxFrames)
+            var energy = 0f
+            for (f in start until end) {
+                val mono = (interleavedStereo[f * 2] + interleavedStereo[f * 2 + 1]) * 0.5f
+                lp += 0.04f * (mono - lp) // ~low-pass focusing on kick/bass
+                energy += lp * lp
             }
-            env[i] = if (count > 0) sqrt(sumSq / count).toFloat() else 0f
-        }
-
-        // Half-wave rectified onset difference
-        val onset = FloatArray(envSize)
-        for (i in 1 until envSize) {
-            val diff = env[i] - env[i - 1]
+            val rms = kotlin.math.sqrt(energy / (end - start).coerceAtLeast(1))
+            bassEnv[i] = rms
+            val diff = rms - prevBass
             onset[i] = if (diff > 0f) diff else 0f
+            prevBass = rms
         }
 
-        // Autocorrelation over 70..180 BPM lag range
-        val envRate = sr.toFloat() / hop.toFloat()
-        val minLag = (envRate * 60f / 180f).roundToInt().coerceAtLeast(1)
-        val maxLag = (envRate * 60f / 70f).roundToInt().coerceAtMost(envSize / 2)
+        val envRate = sampleRate.toDouble() / hop.toDouble() // ~100 Hz
+        val minLag = (envRate * 60.0 / 180.0).toInt().coerceAtLeast(1)
+        val maxLag = (envRate * 60.0 / 70.0).toInt().coerceAtMost(envLen / 2)
 
         var bestLag = minLag
-        var bestScore = 0.0
-        var avgScore = 0.0
-        var lagCount = 0
+        var bestScore = -1.0
+        var sumScore = 0.0
+        var count = 0
 
         for (lag in minLag..maxLag) {
-            var sum = 0.0
-            val limit = envSize - lag
-            var i = 0
-            while (i < limit) {
-                sum += (onset[i] * onset[i + lag]).toDouble()
-                i++
+            var corr = 0.0
+            val limit = envLen - lag
+            var idx = 0
+            while (idx < limit) {
+                corr += onset[idx] * onset[idx + lag]
+                idx += 2
             }
-            val score = if (limit > 0) sum / limit else 0.0
-            avgScore += score
-            lagCount++
-            if (score > bestScore) {
-                bestScore = score
+            sumScore += corr
+            count++
+            if (corr > bestScore) {
+                bestScore = corr
                 bestLag = lag
             }
         }
 
-        if (bestScore <= 0.0 || lagCount == 0) return BpmResult(120f, 0f)
-        val mean = avgScore / lagCount
-        val confidence = ((bestScore / max(mean, 1e-9)) / 3.0).toFloat().coerceIn(0f, 1f)
-        var rawBpm = (60f * envRate) / bestLag.toFloat()
+        var bpm = (60.0 * envRate / bestLag.toDouble()).toFloat()
+        while (bpm < 80f) bpm *= 2f
+        while (bpm > 170f) bpm /= 2f
 
-        // Normalize double/half-time ambiguity into typical DJ range
-        while (rawBpm < 80f) rawBpm *= 2f
-        while (rawBpm > 170f) rawBpm *= 0.5f
+        val avgScore = if (count > 0) sumScore / count else 1.0
+        val confidence = ((bestScore / (avgScore + 1e-6)) - 1.0).coerceIn(0.0, 1.0).toFloat()
 
-        val rounded = (rawBpm * 10f).roundToInt() / 10f
-        return BpmResult(rounded, confidence)
+        // Find exact real kick-drum beat phase offset (folded across 64 phase bins)
+        val beatEnvFrames = envRate * 60.0 / bpm.toDouble()
+        val bins = 64
+        val phaseSum = DoubleArray(bins)
+        for (i in 0 until envLen) {
+            val frac = ((i % beatEnvFrames) / beatEnvFrames).coerceIn(0.0, 0.9999)
+            val b = floor(frac * bins).toInt().coerceIn(0, bins - 1)
+            phaseSum[b] += onset[i].toDouble() + bassEnv[i].toDouble() * 0.25
+        }
+        var bestBin = 0
+        var bestPhaseVal = -1.0
+        for (b in 0 until bins) {
+            if (phaseSum[b] > bestPhaseVal) {
+                bestPhaseVal = phaseSum[b]
+                bestBin = b
+            }
+        }
+        val firstBeatSec = (bestBin.toDouble() / bins.toDouble()) * (60.0 / bpm.toDouble())
+
+        return BpmResult(
+            bpm = bpm,
+            confidence = confidence,
+            firstBeatSec = abs(firstBeatSec)
+        )
     }
 }
