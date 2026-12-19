@@ -1,4 +1,4 @@
-name: Build Debug APK
+name: Build DJ Master Studio
 
 on:
   push:
@@ -33,12 +33,26 @@ jobs:
       - name: Clean ui library manifest
         run: rm -f ui/src/main/AndroidManifest.xml
 
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Build Debug & Release
+        run: gradle :app:assembleDebug :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
 
-      - name: Upload APK Artifact
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: DJMasterStudio-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
+          retention-days: 14
+
+      - name: Upload Release APK (Unsigned)
+        uses: actions/upload-artifact@v4
+        with:
+          name: DJMasterStudio-release-unsigned-apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 14
+
+      - name: Upload Release AAB (Play Store)
+        uses: actions/upload-artifact@v4
+        with:
+          name: DJMasterStudio-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
+          retention-days: 14
