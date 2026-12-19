@@ -59,6 +59,10 @@ object NativeAudioEngine {
 
     fun setCrossfader(value: Float) = nativeSetCrossfader(value)
     fun setMasterVolume(value: Float) = nativeSetMasterVolume(value)
+    fun setMasterFilter(value: Float) = nativeSetMasterFilter(value)
+    fun setMasterEcho(mix: Float, timeSec: Float, feedback: Float) =
+        nativeSetMasterEcho(mix, timeSec, feedback)
+    fun setMasterReverb(mix: Float) = nativeSetMasterReverb(mix)
 
     private external fun nativeStart(): Boolean
     private external fun nativeStop()
@@ -79,4 +83,7 @@ object NativeAudioEngine {
     private external fun nativeGetDeckTotalFrames(deckIndex: Int): Long
     private external fun nativeSetCrossfader(value: Float)
     private external fun nativeSetMasterVolume(value: Float)
+    private external fun nativeSetMasterFilter(value: Float)
+    private external fun nativeSetMasterEcho(mix: Float, timeSec: Float, feedback: Float)
+    private external fun nativeSetMasterReverb(mix: Float)
 }

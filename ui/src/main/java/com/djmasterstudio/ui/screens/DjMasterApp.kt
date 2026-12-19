@@ -291,7 +291,15 @@ fun DjMasterApp() {
                         DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK B", DeckCyan, deckB, smartB, { syncDeck(1, 0, true) }, { targetLoadDeck = 1; selectedTab = 4 }, { togglePlay(1) }, { jumpCue(1) }, { setCue(1) }, { v -> setDeck(1, deckB.copy(volume = v)); NativeAudioEngine.setDeckVolume(1, v) }, { p -> applyPitch(1, p) }, { f -> seekFraction(1, f) }, { dx -> scratchDeck(1, dx) })
                     }
                     1 -> MixerScreen(eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader, onEqAChange = { eq -> eqA = eq; applyEq(0, eq) }, onEqBChange = { eq -> eqB = eq; applyEq(1, eq) }, onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, onCrossfaderChange = { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) })
-                    2 -> FxScreen(state = fxState, onChange = { fxState = it })
+                    2 -> FxScreen(
+    state = fxState,
+    onChange = { fx ->
+        fxState = fx
+        NativeAudioEngine.setMasterFilter(fx.filterSweep)
+        NativeAudioEngine.setMasterEcho(fx.echoMix, fx.echoTimeMs / 1000f, fx.echoFeedback)
+        NativeAudioEngine.setMasterReverb(fx.reverbMix)
+    }
+)
                     3 -> SamplerScreen()
                     4 -> LibraryScreen(tracks = libraryTracks, targetDeck = targetLoadDeck, onAddTrack = { pickLib.launch(arrayOf("audio/*")) }, onLoadDeckA = { t -> loadTrack(0, t.uri); selectedTab = 0 }, onLoadDeckB = { t -> loadTrack(1, t.uri); selectedTab = 0 })
                     5 -> RecordScreen()

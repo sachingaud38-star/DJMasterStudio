@@ -46,8 +46,11 @@ bool AudioEngine::openStream() {
         return false;
     }
 
-    sampleRate_.store(newStream->getSampleRate(), std::memory_order_relaxed);
+    const int32_t sr = newStream->getSampleRate();
+    sampleRate_.store(sr, std::memory_order_relaxed);
     framesPerBurst_.store(newStream->getFramesPerBurst(), std::memory_order_relaxed);
+    masterFx_.prepare(sr);
+
     const auto api = newStream->getAudioApi();
     audioApi_.store(
         api == oboe::AudioApi::AAudio ? 1 : (api == oboe::AudioApi::OpenSLES ? 2 : 0),
@@ -66,17 +69,9 @@ bool AudioEngine::openStream() {
     return true;
 }
 
-int32_t AudioEngine::getSampleRate() const {
-    return sampleRate_.load(std::memory_order_relaxed);
-}
-
-int32_t AudioEngine::getFramesPerBurst() const {
-    return framesPerBurst_.load(std::memory_order_relaxed);
-}
-
-int32_t AudioEngine::getAudioApi() const {
-    return audioApi_.load(std::memory_order_relaxed);
-}
+int32_t AudioEngine::getSampleRate() const { return sampleRate_.load(std::memory_order_relaxed); }
+int32_t AudioEngine::getFramesPerBurst() const { return framesPerBurst_.load(std::memory_order_relaxed); }
+int32_t AudioEngine::getAudioApi() const { return audioApi_.load(std::memory_order_relaxed); }
 
 void AudioEngine::loadDeckPcm(int32_t deckIndex, const float* interleavedStereo, int32_t frameCount) {
     if (!isValidDeck(deckIndex)) return;
@@ -147,6 +142,18 @@ void AudioEngine::setMasterVolume(float value) {
     masterVolume_.store(std::clamp(value, 0.0f, 1.0f), std::memory_order_relaxed);
 }
 
+void AudioEngine::setMasterFilter(float value) {
+    masterFx_.setFilter(value);
+}
+
+void AudioEngine::setMasterEcho(float mix, float timeSec, float feedback) {
+    masterFx_.setEcho(mix, timeSec, feedback);
+}
+
+void AudioEngine::setMasterReverb(float mix) {
+    masterFx_.setReverb(mix);
+}
+
 oboe::DataCallbackResult AudioEngine::onAudioReady(
     oboe::AudioStream* /*audioStream*/,
     void* audioData,
@@ -159,14 +166,16 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
     const float gainB = std::sin(t * kHalfPi);
     const float master = masterVolume_.load(std::memory_order_relaxed);
 
-for (int32_t i = 0; i < numFrames; ++i) {
+    for (int32_t i = 0; i < numFrames; ++i) {
         float aL = 0.0f, aR = 0.0f;
         float bL = 0.0f, bR = 0.0f;
         decks_[0].nextStereoFrame(aL, aR);
         decks_[1].nextStereoFrame(bL, bR);
 
-        const float mixL = (aL * gainA + bL * gainB) * master;
-        const float mixR = (aR * gainA + bR * gainB) * master;
+        float mixL = (aL * gainA + bL * gainB) * master;
+        float mixR = (aR * gainA + bR * gainB) * master;
+
+        masterFx_.processFrame(mixL, mixR);
 
         out[i * 2] = softLimit(mixL);
         out[i * 2 + 1] = softLimit(mixR);

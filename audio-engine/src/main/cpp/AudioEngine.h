@@ -7,6 +7,7 @@
 #include <oboe/Oboe.h>
 
 #include "DeckEngine.h"
+#include "MasterFx.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
@@ -33,6 +34,9 @@ public:
 
     void setCrossfader(float value);
     void setMasterVolume(float value);
+    void setMasterFilter(float value);
+    void setMasterEcho(float mix, float timeSec, float feedback);
+    void setMasterReverb(float mix);
 
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* audioStream,
@@ -47,6 +51,7 @@ public:
 
 private:
     DeckEngine decks_[2];
+    MasterFxProcessor masterFx_;
     std::shared_ptr<oboe::AudioStream> stream_;
 
     std::atomic<int32_t> sampleRate_{48000};

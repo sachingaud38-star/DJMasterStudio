@@ -142,4 +142,29 @@ Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetMasterVolume(
     gEngine.setMasterVolume(static_cast<float>(value));
 }
 
+JNIEXPORT void JNICALL
+Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetMasterFilter(
+    JNIEnv*, jobject, jfloat value
+) {
+    gEngine.setMasterFilter(static_cast<float>(value));
+}
+
+JNIEXPORT void JNICALL
+Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetMasterEcho(
+    JNIEnv*, jobject, jfloat mix, jfloat timeSec, jfloat feedback
+) {
+    gEngine.setMasterEcho(
+        static_cast<float>(mix),
+        static_cast<float>(timeSec),
+        static_cast<float>(feedback)
+    );
+}
+
+JNIEXPORT void JNICALL
+Java_com_djmasterstudio_audio_NativeAudioEngine_nativeSetMasterReverb(
+    JNIEnv*, jobject, jfloat mix
+) {
+    gEngine.setMasterReverb(static_cast<float>(mix));
+}
+
 } // extern "C"
