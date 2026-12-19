@@ -261,13 +261,7 @@ fun DjMasterApp() {
     }
 
     Box(Modifier.fillMaxSize().background(BgBlack)) {
-        Image(
-            painter = painterResource(R.drawable.baba_bg),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(Modifier.fillMaxSize().background(Color(0x550A0A0C)))
+        
         Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("DJ MASTER STUDIO", color = NeonRed, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
