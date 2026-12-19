@@ -265,4 +265,126 @@ fun DjMasterApp() {
                 4 -> LibraryScreen(tracks = libraryTracks, onAddTrack = { pickLib.launch(arrayOf("audio/*")) }, onLoadDeckA = { t -> loadTrack(0, t.uri) }, onLoadDeckB = { t -> loadTrack(1, t.uri) })
                 5 -> RecordScreen()
                 6 -> SmartDjScreen(
-                    smartA = smartA, smartB = smartB, onSyncAToB = { syncDeck(0, 1) }, onSyncB
+                    smartA = smartA,
+                    smartB = smartB,
+                    onSyncAToB = { syncDeck(0, 1) },
+                    onSyncBToA = { syncDeck(1, 0) },
+                    onHotCueTap = { dIdx, pIdx, clr ->
+                        val s = getSmart(dIdx)
+                        val cues = s.hotCues.toMutableList()
+                        if (clr) cues[pIdx] = null
+                        else if (cues[pIdx] == null) cues[pIdx] = getDeck(dIdx).positionSec
+                        else NativeAudioEngine.seekDeck(dIdx, cues[pIdx]!! * sampleRate)
+                        setSmart(dIdx, s.copy(hotCues = cues))
+                    },
+                    onSetLoopBeats = { dIdx, beats ->
+                        val s = getSmart(dIdx)
+                        if (s.bpm > 0f) {
+                            val start = getDeck(dIdx).positionSec
+                            val len = (60.0 / s.effectiveBpm) * beats
+                            setSmart(dIdx, s.copy(loopActive = true, loopStartSec = start, loopEndSec = start + len))
+                        }
+                    },
+                    onExitLoop = { dIdx -> setSmart(dIdx, getSmart(dIdx).copy(loopActive = false)) }
+                )
+                7 -> SettingsScreen(engineStatus = engineStatus, sampleRate = sampleRate, burstFrames = burstFrames)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeckCard(mod: Modifier, label: String, accent: Color, d: DeckUiState, s: SmartDeckState, onSync: () -> Unit, onLoad: () -> Unit, onPlay: () -> Unit, onCue: () -> Unit, onSetCue: () -> Unit, onVol: (Float) -> Unit, onPitch: (Float) -> Unit, onSeek: (Float) -> Unit, onScratch: (Float) -> Unit) {
+    Column(mod.background(PanelDark, RoundedCornerShape(10.dp)).border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(10.dp)).padding(8.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            val angle = (d.positionSec * 2.0 * PI * 0.55).toFloat()
+            Canvas(Modifier.size(44.dp).pointerInput(Unit) { detectDragGestures { _, drag -> onScratch(drag.x) } }) {
+                val r = size.minDimension / 2f; drawCircle(Color(0xFF0E1015), r); drawCircle(PanelBorder, r, style = Stroke(2f))
+                drawCircle(accent, r * 0.16f); drawLine(accent, center, Offset(center.x + cos(angle) * r * 0.85f, center.y + sin(angle) * r * 0.85f), 2.5f)
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        SmallBtn("SYNC", PanelDark, accent, onSync); SmallBtn("LOAD", accent, accent, onLoad, Color.Black)
+                    }
+                }
+                Text(if (d.isLoading) "Loading..." else d.error ?: d.title, color = if (d.error != null) NeonRed else TextPrimary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${formatTime(d.positionSec)} / ${formatTime(d.durationSec)} • ${if (s.bpm > 0f) "%.1f BPM".format(s.effectiveBpm) else "-- BPM"}", color = TextSecondary, fontSize = 9.sp)
+            }
+        }
+        val prog = if (d.durationSec > 0.0) (d.positionSec / d.durationSec).toFloat().coerceIn(0f, 1f) else 0f
+        Canvas(Modifier.fillMaxWidth().height(34.dp).pointerInput(d.totalFrames) { detectTapGestures { off -> onSeek(off.x / size.width) } }) {
+            if (d.peaks.isNotEmpty()) {
+                val bw = size.width / d.peaks.size; val cy = size.height / 2f
+                d.peaks.forEachIndexed { idx, amp ->
+                    val frac = idx.toFloat() / d.peaks.size; val bass = d.bass.getOrElse(idx) { 0f }
+                    val c = when { amp < 0.08f -> Color(0xFF4A5060); bass > 0.62f -> Color(0xFFFF3D00); bass > 0.35f -> Color(0xFFFFC107); else -> accent }
+                    val hh = (amp * cy * 0.95f).coerceAtLeast(1.5f)
+                    drawLine(if (frac < prog) c else c.copy(alpha = 0.45f), Offset(idx * bw + bw / 2f, cy - hh), Offset(idx * bw + bw / 2f, cy + hh), (bw * 0.72f).coerceAtLeast(1.5f))
+                }
+                drawLine(Color.White, Offset(prog * size.width, 0f), Offset(prog * size.width, size.height), 2f)
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            SmallBtn(if (d.isPlaying) "PAUSE" else "PLAY", if (d.isPlaying) accent else Color(0xFF262933), accent, onPlay, if (d.isPlaying) Color.Black else TextPrimary, Modifier.weight(1f))
+            SmallBtn("CUE", Color(0xFF1E2028), accent, onCue, TextPrimary, Modifier.weight(1f))
+            SmallBtn("SET CUE", Color(0xFF1E2028), PanelBorder, onSetCue, TextPrimary, Modifier.weight(1f))
+        }
+        MiniSlider("VOL", "${(d.volume * 100).toInt()}%", d.volume, 0f..1f, accent, onVol)
+        MiniSlider("PITCH", "${"%.1f".format(d.pitchPercent)}%", d.pitchPercent, -12f..12f, accent, onPitch)
+    }
+}
+
+@Composable
+private fun MixerPanel(mod: Modifier, master: Float, xf: Float, onMaster: (Float) -> Unit, onXf: (Float) -> Unit) {
+    Column(mod.background(PanelDark, RoundedCornerShape(10.dp)).border(1.dp, PanelBorder, RoundedCornerShape(10.dp)).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
+        Text("MIXER", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        MiniSlider("MASTER", "${(master * 100).toInt()}%", master, 0f..1f, NeonRed, onMaster)
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("A", color = NeonRed, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("XFADER", color = TextSecondary, fontSize = 9.sp)
+                Text("B", color = DeckCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Slider(xf, onXf, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = DeckCyan, activeTrackColor = NeonRed))
+        }
+    }
+}
+
+@Composable
+private fun MiniSlider(label: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, color: Color, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, color = TextSecondary, fontSize = 9.sp); Text(valueText, color = TextPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(value, onChange, valueRange = range, modifier = Modifier.height(22.dp), colors = SliderDefaults.colors(thumbColor = color, activeTrackColor = color))
+    }
+}
+
+@Composable
+private fun SmallBtn(label: String, bg: Color, border: Color, onClick: () -> Unit, tc: Color = TextPrimary, mod: Modifier = Modifier) {
+    Box(mod.clip(RoundedCornerShape(12.dp)).background(bg).border(1.dp, border, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 5.dp), contentAlignment = Alignment.Center) {
+        Text(label, color = tc, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun buildRgbWaveform(pcm: FloatArray, bars: Int): Pair<FloatArray, FloatArray> {
+    val frames = pcm.size / 2; if (frames <= 0 || bars <= 0) return FloatArray(0) to FloatArray(0)
+    val peaks = FloatArray(bars); val bass = FloatArray(bars); val step = (frames / bars).coerceAtLeast(1)
+    var lp = 0f; var maxP = 0.001f
+    for (b in 0 until bars) {
+        val st = b * step; val en = ((b + 1) * step).coerceAtMost(frames)
+        var sum = 0f; var bSum = 0f
+        for (f in st until en) { val s = (pcm[f * 2] + pcm[f * 2 + 1]) * 0.5f; lp += 0.025f * (s - lp); sum += s * s; bSum += lp * lp }
+        val cnt = (en - st).coerceAtLeast(1); val rms = kotlin.math.sqrt(sum / cnt); val bRms = kotlin.math.sqrt(bSum / cnt)
+        peaks[b] = rms; bass[b] = (bRms / (rms + 0.0001f)).coerceIn(0f, 1f); if (rms > maxP) maxP = rms
+    }
+    for (b in 0 until bars) peaks[b] = (peaks[b] / maxP).pow(1.45f).coerceIn(0f, 1f)
+    return peaks to bass
+}
+
+private fun formatTime(seconds: Double): String {
+    val safe = seconds.coerceAtLeast(0.0).toInt(); return "%02d:%02d".format(safe / 60, safe % 60)
+}
