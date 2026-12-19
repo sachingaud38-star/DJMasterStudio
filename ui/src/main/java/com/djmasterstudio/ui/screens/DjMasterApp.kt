@@ -31,6 +31,7 @@ import com.djmasterstudio.audio.BpmDetector
 import com.djmasterstudio.audio.NativeAudioEngine
 import com.djmasterstudio.audio.PcmDecoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +84,7 @@ fun DjMasterApp() {
     var libraryTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
     var masterVolume by remember { mutableFloatStateOf(0.85f) }
     var crossfader by remember { mutableFloatStateOf(0.5f) }
+    var autoFadeJob by remember { mutableStateOf<Job?>(null) }
     fun getDeck(i: Int) = if (i == 0) deckA else deckB
     fun setDeck(i: Int, d: DeckUiState) { if (i == 0) deckA = d else deckB = d }
     fun getSmart(i: Int) = if (i == 0) smartA else smartB
@@ -111,23 +113,17 @@ fun DjMasterApp() {
         setDeck(i, getDeck(i).copy(isPlaying = p))
     }
 
-    fun togglePlay(i: Int) {
-        if (getDeck(i).totalFrames > 0L) setPlaying(i, !getDeck(i).isPlaying)
-    }
-
+    fun togglePlay(i: Int) { if (getDeck(i).totalFrames > 0L) setPlaying(i, !getDeck(i).isPlaying) }
     fun setCue(i: Int) {
         val f = NativeAudioEngine.getDeckPositionFrames(i)
         NativeAudioEngine.setDeckCue(i, f)
         setDeck(i, getDeck(i).copy(cueFrame = f))
     }
-
     fun jumpCue(i: Int) { NativeAudioEngine.jumpToDeckCue(i); setPlaying(i, false) }
-
     fun seekFraction(i: Int, frac: Float) {
         val total = getDeck(i).totalFrames
         if (total > 0L) NativeAudioEngine.seekDeck(i, (frac.coerceIn(0f, 1f) * total).toDouble())
     }
-
     fun scratchDeck(i: Int, dx: Float) {
         val total = getDeck(i).totalFrames.toDouble()
         if (total <= 0.0) return
@@ -150,12 +146,28 @@ fun DjMasterApp() {
             applyPitch(0, deckA.pitchPercent * ((v - 0.02f) / 0.43f).coerceIn(0f, 1f))
         }
         if (v >= 0.98f) {
-            if (deckA.isPlaying) setPlaying(0, false)
-            if (deckB.totalFrames > 0L) applyPitch(1, 0f)
+            if (deckA.isPlaying) setPlaying(0, false); if (deckB.totalFrames > 0L) applyPitch(1, 0f)
         }
         if (v <= 0.02f) {
-            if (deckB.isPlaying) setPlaying(1, false)
-            if (deckA.totalFrames > 0L) applyPitch(0, 0f)
+            if (deckB.isPlaying) setPlaying(1, false); if (deckA.totalFrames > 0L) applyPitch(0, 0f)
+        }
+    }
+
+    fun startAutoFade(toDeck: Int) {
+        autoFadeJob?.cancel()
+        val target = if (toDeck == 0) 0f else 1f
+        val other = if (toDeck == 0) 1 else 0
+        if (getDeck(toDeck).totalFrames <= 0L) return
+        if (smartA.bpm > 0f && smartB.bpm > 0f) syncDeck(toDeck, other)
+        if (!getDeck(toDeck).isPlaying) setPlaying(toDeck, true)
+        val start = crossfader
+        val steps = 120
+        autoFadeJob = scope.launch {
+            for (s in 1..steps) {
+                onCrossfaderChanged(start + (target - start) * (s.toFloat() / steps))
+                delay(50L)
+            }
+            autoFadeJob = null
         }
     }
 
@@ -204,7 +216,7 @@ fun DjMasterApp() {
             }
         }
         context.registerReceiver(rx, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
-        onDispose { runCatching { context.unregisterReceiver(rx) }; NativeAudioEngine.stop() }
+        onDispose { autoFadeJob?.cancel(); runCatching { context.unregisterReceiver(rx) }; NativeAudioEngine.stop() }
     }
 
     LaunchedEffect(sampleRate) {
@@ -249,10 +261,10 @@ fun DjMasterApp() {
             when (selectedTab) {
                 0 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK A", NeonRed, deckA, smartA, { syncDeck(0, 1) }, { targetLoadDeck = 0; selectedTab = 4 }, { togglePlay(0) }, { jumpCue(0) }, { setCue(0) }, { v -> setDeck(0, deckA.copy(volume = v)); NativeAudioEngine.setDeckVolume(0, v) }, { p -> applyPitch(0, p) }, { f -> seekFraction(0, f) }, { dx -> scratchDeck(0, dx) })
-                    MixerPanel(Modifier.width(126.dp).fillMaxHeight(), masterVolume, crossfader, { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, { v -> onCrossfaderChanged(v) })
+                    MixerPanel(Modifier.width(126.dp).fillMaxHeight(), masterVolume, crossfader, { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) }, { startAutoFade(0) }, { startAutoFade(1) })
                     DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK B", DeckCyan, deckB, smartB, { syncDeck(1, 0) }, { targetLoadDeck = 1; selectedTab = 4 }, { togglePlay(1) }, { jumpCue(1) }, { setCue(1) }, { v -> setDeck(1, deckB.copy(volume = v)); NativeAudioEngine.setDeckVolume(1, v) }, { p -> applyPitch(1, p) }, { f -> seekFraction(1, f) }, { dx -> scratchDeck(1, dx) })
                 }
-                1 -> MixerScreen(eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader, onEqAChange = { eq -> eqA = eq; applyEq(0, eq) }, onEqBChange = { eq -> eqB = eq; applyEq(1, eq) }, onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, onCrossfaderChange = { v -> onCrossfaderChanged(v) })
+                1 -> MixerScreen(eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader, onEqAChange = { eq -> eqA = eq; applyEq(0, eq) }, onEqBChange = { eq -> eqB = eq; applyEq(1, eq) }, onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, onCrossfaderChange = { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) })
                 2 -> FxScreen(state = fxState, onChange = { fxState = it })
                 3 -> SamplerScreen()
                 4 -> LibraryScreen(tracks = libraryTracks, targetDeck = targetLoadDeck, onAddTrack = { pickLib.launch(arrayOf("audio/*")) }, onLoadDeckA = { t -> loadTrack(0, t.uri); selectedTab = 0 }, onLoadDeckB = { t -> loadTrack(1, t.uri); selectedTab = 0 })
@@ -335,7 +347,11 @@ private fun DeckCard(
 }
 
 @Composable
-private fun MixerPanel(mod: Modifier, master: Float, xf: Float, onMaster: (Float) -> Unit, onXf: (Float) -> Unit) {
+private fun MixerPanel(
+    mod: Modifier, master: Float, xf: Float,
+    onMaster: (Float) -> Unit, onXf: (Float) -> Unit,
+    onAutoA: () -> Unit, onAutoB: () -> Unit
+) {
     Column(mod.background(PanelDark, RoundedCornerShape(10.dp)).border(1.dp, PanelBorder, RoundedCornerShape(10.dp)).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
         Text("MIXER", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         MiniSlider("MASTER", "${(master * 100).toInt()}%", master, 0f..1f, NeonRed, onMaster)
@@ -346,6 +362,11 @@ private fun MixerPanel(mod: Modifier, master: Float, xf: Float, onMaster: (Float
                 Text("B", color = DeckCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             Slider(xf, onXf, valueRange = 0f..1f, colors = SliderDefaults.colors(thumbColor = DeckCyan, activeTrackColor = NeonRed))
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                SmallBtn("◀ A", PanelDark, NeonRed, onAutoA, NeonRed, Modifier.weight(1f))
+                SmallBtn("B ▶", PanelDark, DeckCyan, onAutoB, DeckCyan, Modifier.weight(1f))
+            }
         }
     }
 }

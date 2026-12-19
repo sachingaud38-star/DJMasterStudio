@@ -13,13 +13,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,13 +87,13 @@ fun LibraryScreen(
     var activeSource by remember { mutableStateOf("Local Music") }
     var folders by remember { mutableStateOf<List<MusicFolder>>(emptyList()) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
     var scanning by remember { mutableStateOf(false) }
     var bpmMap by remember { mutableStateOf(readBpmCache(context)) }
     var busyUri by remember { mutableStateOf<String?>(null) }
 
     fun scanNow() {
-        if (scanning) return
-        scanning = true
+        if (scanning) return; scanning = true
         scope.launch {
             val res = withContext(Dispatchers.IO) { MusicFolderScanner.scanFolders(context) }
             folders = res
@@ -115,27 +118,37 @@ fun LibraryScreen(
     }
     LaunchedEffect(hasPerm) { if (hasPerm && folders.isEmpty()) scanNow() }
 
-    val activeTracks = remember(folders, selectedFolder, tracks, activeSource) {
-        if (activeSource == "Files") tracks
-        else folders.firstOrNull { it.name == selectedFolder }?.tracks?.map { LibraryTrack(it.title, it.uri, it.durationSec) } ?: tracks
+    val activeTracks = remember(folders, selectedFolder, tracks, activeSource, query) {
+        val q = query.trim()
+        val base = when {
+            activeSource == "Files" -> tracks
+            q.isNotEmpty() -> folders.flatMap { it.tracks }.map { LibraryTrack(it.title, it.uri, it.durationSec) } + tracks
+            else -> folders.firstOrNull { it.name == selectedFolder }?.tracks?.map { LibraryTrack(it.title, it.uri, it.durationSec) } ?: tracks
+        }
+        if (q.isEmpty()) base else base.filter { it.title.contains(q, ignoreCase = true) }
     }
 
     Column(Modifier.fillMaxSize().background(LibBg).padding(6.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("LOAD → $targetLabel  •  $activeSource", color = targetColor, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PillBtn(if (hasPerm) "RESCAN" else "ALLOW MUSIC", LibPanel, LibCyan) { if (hasPerm) scanNow() else permLauncher.launch(perm) }
+            Text("LOAD → $targetLabel  •  $activeSource", color = targetColor, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            Row(Modifier.weight(1f).padding(horizontal = 8.dp).height(26.dp).background(LibPanel, RoundedCornerShape(13.dp)).border(1.dp, if (query.isNotEmpty()) targetColor else LibBorder, RoundedCornerShape(13.dp)).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) Text("Search songs...", color = LibSub, fontSize = 10.sp)
+                    BasicTextField(value = query, onValueChange = { query = it }, singleLine = true, textStyle = TextStyle(color = LibText, fontSize = 10.sp), cursorBrush = SolidColor(targetColor), modifier = Modifier.fillMaxWidth())
+                }
+                if (query.isNotEmpty()) Text("✕", color = LibSub, fontSize = 11.sp, modifier = Modifier.clickable { query = "" }.padding(start = 6.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                PillBtn(if (hasPerm) "RESCAN" else "ALLOW", LibPanel, LibCyan) { if (hasPerm) scanNow() else permLauncher.launch(perm) }
                 PillBtn("FILES +", targetColor, targetColor, onClick = onAddTrack)
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Left: Sources (djay-style)
-            LazyColumn(Modifier.width(126.dp).fillMaxHeight().background(LibPanel, RoundedCornerShape(10.dp)).border(1.dp, LibBorder, RoundedCornerShape(10.dp)).padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LazyColumn(Modifier.width(122.dp).fillMaxHeight().background(LibPanel, RoundedCornerShape(10.dp)).border(1.dp, LibBorder, RoundedCornerShape(10.dp)).padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 item { Text("SOURCES", color = LibSub, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(4.dp)) }
                 items(Sources) { src ->
-                    val sel = activeSource == src
-                    val live = src == "Local Music" || src == "Files"
+                    val sel = activeSource == src; val live = src == "Local Music" || src == "Files"
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (sel) targetColor.copy(0.2f) else LibBg).border(1.dp, if (sel) targetColor else LibBorder, RoundedCornerShape(6.dp)).clickable {
                         activeSource = src; if (src == "Files") onAddTrack()
                     }.padding(horizontal = 7.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -144,9 +157,8 @@ fun LibraryScreen(
                     }
                 }
             }
-            // Right: Folders row + Songs with direct + icon
             Column(Modifier.weight(1f).fillMaxHeight().background(LibPanel, RoundedCornerShape(10.dp)).border(1.dp, LibBorder, RoundedCornerShape(10.dp)).padding(6.dp)) {
-                if (activeSource == "Local Music" && folders.isNotEmpty()) {
+                if (activeSource == "Local Music" && folders.isNotEmpty() && query.isEmpty()) {
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         folders.forEach { f ->
                             val active = selectedFolder == f.name
@@ -161,7 +173,7 @@ fun LibraryScreen(
                     }
                 } else if (activeTracks.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(if (!hasPerm) "Tap ALLOW MUSIC to load phone folders" else if (scanning) "Scanning..." else "No songs found", color = LibSub, fontSize = 11.sp)
+                        Text(if (!hasPerm) "Tap ALLOW to load phone folders" else if (scanning) "Scanning..." else "No matching songs", color = LibSub, fontSize = 11.sp)
                     }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
