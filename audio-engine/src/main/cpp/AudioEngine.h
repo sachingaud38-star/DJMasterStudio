@@ -8,6 +8,7 @@
 
 #include "DeckEngine.h"
 #include "MasterFx.h"
+#include "MixRecorder.h"
 
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
@@ -38,6 +39,10 @@ public:
     void setMasterEcho(float mix, float timeSec, float feedback);
     void setMasterReverb(float mix);
 
+    void setRecording(bool enabled);
+    bool isRecording() const;
+    int32_t readRecordedFrames(float* outInterleaved, int32_t maxFrames);
+
     oboe::DataCallbackResult onAudioReady(
         oboe::AudioStream* audioStream,
         void* audioData,
@@ -52,6 +57,7 @@ public:
 private:
     DeckEngine decks_[2];
     MasterFxProcessor masterFx_;
+    MixRecorder recorder_;
     std::shared_ptr<oboe::AudioStream> stream_;
 
     std::atomic<int32_t> sampleRate_{48000};

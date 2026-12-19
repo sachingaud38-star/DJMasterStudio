@@ -64,6 +64,11 @@ object NativeAudioEngine {
         nativeSetMasterEcho(mix, timeSec, feedback)
     fun setMasterReverb(mix: Float) = nativeSetMasterReverb(mix)
 
+    fun setRecording(enabled: Boolean) = nativeSetRecording(enabled)
+    fun isRecording(): Boolean = nativeIsRecording()
+    fun readRecordedFrames(outBuffer: FloatArray, maxFrames: Int): Int =
+        nativeReadRecordedFrames(outBuffer, maxFrames)
+
     private external fun nativeStart(): Boolean
     private external fun nativeStop()
     private external fun nativeGetSampleRate(): Int
@@ -86,4 +91,7 @@ object NativeAudioEngine {
     private external fun nativeSetMasterFilter(value: Float)
     private external fun nativeSetMasterEcho(mix: Float, timeSec: Float, feedback: Float)
     private external fun nativeSetMasterReverb(mix: Float)
+    private external fun nativeSetRecording(enabled: Boolean)
+    private external fun nativeIsRecording(): Boolean
+    private external fun nativeReadRecordedFrames(outBuffer: FloatArray, maxFrames: Int): Int
 }

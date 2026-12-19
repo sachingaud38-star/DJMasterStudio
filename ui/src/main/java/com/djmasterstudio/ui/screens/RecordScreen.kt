@@ -1,7 +1,9 @@
 package com.djmasterstudio.ui.screens
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,11 +19,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.djmasterstudio.audio.WavMixRecorder
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 private val RecPanel = Color(0xFF1B1C22)
 private val RecBorder = Color(0xFF2D2F3A)
@@ -29,21 +32,24 @@ private val RecRed = Color(0xFFFF1744)
 private val RecText = Color(0xFFF5F7FA)
 private val RecMuted = Color(0xFF9AA0AE)
 
+private data class SavedRec(val name: String, val sizeBytes: Long)
+
 @Composable
 fun RecordScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var isRecording by remember { mutableStateOf(false) }
-    var elapsedSec by remember { mutableIntStateOf(0) }
-    var statusMsg by remember { mutableStateOf("Ready to record master mix (WAV 48kHz)") }
+    val scope = rememberCoroutineScope()
+    var isRecording by remember { mutableStateOf(WavMixRecorder.isRecording()) }
+    var elapsedSec by remember { mutableLongStateOf(WavMixRecorder.getElapsedSec()) }
+    var isSaving by remember { mutableStateOf(false) }
+    var statusMsg by remember {
+        mutableStateOf(if (isRecording) "Recording live master mix..." else "Ready to record live mix (WAV 48kHz)")
+    }
     var recordings by remember { mutableStateOf(loadSavedRecordings(context)) }
 
     LaunchedEffect(isRecording) {
-        if (isRecording) {
-            elapsedSec = 0
-            while (isRecording) {
-                delay(1000)
-                elapsedSec++
-            }
+        while (isRecording) {
+            elapsedSec = WavMixRecorder.getElapsedSec()
+            delay(500)
         }
     }
 
@@ -59,9 +65,9 @@ fun RecordScreen(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("MIX RECORDER (WAV)", color = RecRed, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(statusMsg, color = RecMuted, fontSize = 10.sp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("LIVE MIX RECORDER (WAV)", color = RecRed, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(statusMsg, color = RecMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -71,15 +77,26 @@ fun RecordScreen(modifier: Modifier = Modifier) {
                         fontWeight = FontWeight.ExtraBold
                     )
                     Button(
+                        enabled = !isSaving,
                         onClick = {
                             if (!isRecording) {
-                                isRecording = true
-                                statusMsg = "Recording session active..."
+                                if (WavMixRecorder.start(context)) {
+                                    isRecording = true
+                                    elapsedSec = 0L
+                                    statusMsg = "Recording live master mix..."
+                                } else {
+                                    statusMsg = "Could not start recording"
+                                }
                             } else {
                                 isRecording = false
-                                val file = saveRecordingMarker(context, elapsedSec)
-                                recordings = loadSavedRecordings(context)
-                                statusMsg = "Saved: ${file.name}"
+                                isSaving = true
+                                statusMsg = "Saving WAV file..."
+                                scope.launch {
+                                    val savedPath = withContext(Dispatchers.IO) { WavMixRecorder.stop(context) }
+                                    recordings = withContext(Dispatchers.IO) { loadSavedRecordings(context) }
+                                    isSaving = false
+                                    statusMsg = if (savedPath != null) "Saved: $savedPath" else "No audio captured"
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -88,7 +105,15 @@ fun RecordScreen(modifier: Modifier = Modifier) {
                         ),
                         modifier = Modifier.height(34.dp)
                     ) {
-                        Text(if (isRecording) "■ STOP" else "● RECORD", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                isSaving -> "SAVING..."
+                                isRecording -> "■ STOP"
+                                else -> "● RECORD"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -102,7 +127,12 @@ fun RecordScreen(modifier: Modifier = Modifier) {
                 }
             } else {
                 LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(recordings, key = { it.absolutePath }) { file ->
+                    items(recordings, key = { it.name }) { rec ->
+                        val sizeLabel = if (rec.sizeBytes >= 1024L * 1024L) {
+                            "%.1f MB".format(rec.sizeBytes / (1024f * 1024f))
+                        } else {
+                            "${(rec.sizeBytes / 1024L).coerceAtLeast(1L)} KB"
+                        }
                         Surface(
                             color = Color(0xFF14151A),
                             shape = RoundedCornerShape(8.dp),
@@ -113,8 +143,8 @@ fun RecordScreen(modifier: Modifier = Modifier) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(file.name, color = RecText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text("${(file.length() / 1024).coerceAtLeast(1)} KB", color = RecMuted, fontSize = 10.sp)
+                                Text(rec.name, color = RecText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(sizeLabel, color = RecMuted, fontSize = 10.sp)
                             }
                         }
                     }
@@ -124,50 +154,30 @@ fun RecordScreen(modifier: Modifier = Modifier) {
     }
 }
 
-private fun recordingsDir(context: Context): File {
-    val base = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
-    val dir = File(base, "BABA_Recordings")
-    if (!dir.exists()) dir.mkdirs()
-    return dir
-}
-
-private fun loadSavedRecordings(context: Context): List<File> =
-    recordingsDir(context).listFiles()?.filter { it.isFile && it.name.endsWith(".wav") }?.sortedByDescending { it.lastModified() } ?: emptyList()
-
-private fun saveRecordingMarker(context: Context, durationSec: Int): File {
-    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-    val file = File(recordingsDir(context), "BABA_Mix_$stamp.wav")
-    // Write a valid 44-byte stereo 48kHz 16-bit WAV header (C++ master bus tap connects next)
-    val sampleRate = 48000
-    val channels = 2
-    val bytesPerSec = sampleRate * channels * 2
-    val dataSize = 0
-    val totalSize = dataSize + 36
-    val header = ByteArray(44)
-    "RIFF".toByteArray().copyInto(header, 0)
-    writeIntLE(header, 4, totalSize)
-    "WAVEfmt ".toByteArray().copyInto(header, 8)
-    writeIntLE(header, 16, 16)
-    writeShortLE(header, 20, 1)
-    writeShortLE(header, 22, channels)
-    writeIntLE(header, 24, sampleRate)
-    writeIntLE(header, 28, bytesPerSec)
-    writeShortLE(header, 32, channels * 2)
-    writeShortLE(header, 34, 16)
-    "data".toByteArray().copyInto(header, 36)
-    writeIntLE(header, 40, dataSize)
-    file.writeBytes(header)
-    return file
-}
-
-private fun writeIntLE(b: ByteArray, off: Int, v: Int) {
-    b[off] = (v and 0xFF).toByte()
-    b[off + 1] = ((v shr 8) and 0xFF).toByte()
-    b[off + 2] = ((v shr 16) and 0xFF).toByte()
-    b[off + 3] = ((v shr 24) and 0xFF).toByte()
-}
-
-private fun writeShortLE(b: ByteArray, off: Int, v: Int) {
-    b[off] = (v and 0xFF).toByte()
-    b[off + 1] = ((v shr 8) and 0xFF).toByte()
+private fun loadSavedRecordings(context: Context): List<SavedRec> {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val list = mutableListOf<SavedRec>()
+        val cols = arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.SIZE)
+        val sel = "${MediaStore.Audio.Media.DISPLAY_NAME} LIKE ?"
+        val args = arrayOf("BABA_Mix_%.wav")
+        val sort = "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+        context.contentResolver.query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cols, sel, args, sort)?.use { c ->
+            val nameIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+            val sizeIdx = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            while (c.moveToNext()) {
+                val n = c.getString(nameIdx) ?: continue
+                val s = c.getLong(sizeIdx)
+                list.add(SavedRec(n, s))
+            }
+        }
+        return list
+    } else {
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), "BABA_Recordings")
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".wav") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { SavedRec(it.name, it.length()) }
+            ?: emptyList()
+    }
 }

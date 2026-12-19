@@ -153,7 +153,17 @@ void AudioEngine::setMasterEcho(float mix, float timeSec, float feedback) {
 void AudioEngine::setMasterReverb(float mix) {
     masterFx_.setReverb(mix);
 }
+void AudioEngine::setRecording(bool enabled) {
+    recorder_.setRecording(enabled);
+}
 
+bool AudioEngine::isRecording() const {
+    return recorder_.isRecording();
+}
+
+int32_t AudioEngine::readRecordedFrames(float* outInterleaved, int32_t maxFrames) {
+    return recorder_.readInterleaved(outInterleaved, maxFrames);
+}
 oboe::DataCallbackResult AudioEngine::onAudioReady(
     oboe::AudioStream* /*audioStream*/,
     void* audioData,
@@ -177,7 +187,14 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
 
         masterFx_.processFrame(mixL, mixR);
 
-        out[i * 2] = softLimit(mixL);
+        const float outL = softLimit(mixL);
+        const float outR = softLimit(mixR);
+        out[i * 2] = outL;
+        out[i * 2 + 1] = outR;
+        recorder_.pushFrame(outL, outR);
+        out[i * 2] = outL;
+        out[i * 2 + 1] = outR;
+        recorder_.pushFrame(outL, outR);(mixL);
         out[i * 2 + 1] = softLimit(mixR);
     }
 
