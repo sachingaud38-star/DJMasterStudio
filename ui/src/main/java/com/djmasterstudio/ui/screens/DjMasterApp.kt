@@ -283,7 +283,7 @@ fun DjMasterApp() {
             }
         }
     }
-}
+
 
 @Composable
 private fun DeckCard(mod: Modifier, label: String, accent: Color, d: DeckUiState, s: SmartDeckState, onSync: () -> Unit, onLoad: () -> Unit, onPlay: () -> Unit, onCue: () -> Unit, onSetCue: () -> Unit, onVol: (Float) -> Unit, onPitch: (Float) -> Unit, onSeek: (Float) -> Unit, onScratch: (Float) -> Unit) {
