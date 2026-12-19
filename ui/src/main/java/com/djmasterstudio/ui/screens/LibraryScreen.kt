@@ -11,6 +11,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -32,7 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class LibraryTrack(val title: String, val uri: Uri)
+data class LibraryTrack(val title: String, val uri: Uri, val durationSec: Double = 0.0)
 
 private val LibBg = Color(0xFF0A0A0C)
 private val LibPanel = Color(0xFF16181F)
@@ -43,185 +44,139 @@ private val LibGold = Color(0xFFFFC107)
 private val LibText = Color(0xFFF5F6FA)
 private val LibSub = Color(0xFF9AA0B0)
 
-private val BpmRegexA = Regex("""(?i)\b(\d{2,3}(?:\.\d)?)\s*bpm\b""")
-private val BpmRegexB = Regex("""(?i)\bbpm[\s_\-:]+(\d{2,3}(?:\.\d)?)\b""")
+private val BpmRxA = Regex("""(?i)\b(\d{2,3}(?:\.\d)?)\s*bpm\b""")
+private val BpmRxB = Regex("""(?i)\bbpm[\s_\-:]+(\d{2,3}(?:\.\d)?)\b""")
+private val Sources = listOf("Local Music", "Files", "Spotify", "Apple Music", "TIDAL", "SoundCloud", "Beatport")
 
-private fun parseBpmFromTitle(title: String): Float? {
-    val raw = BpmRegexA.find(title)?.groupValues?.get(1)
-        ?: BpmRegexB.find(title)?.groupValues?.get(1)
-        ?: return null
-    return raw.toFloatOrNull()?.takeIf { it in 60f..200f }
+private fun titleBpm(t: String): Float? =
+    (BpmRxA.find(t)?.groupValues?.get(1) ?: BpmRxB.find(t)?.groupValues?.get(1))
+        ?.toFloatOrNull()?.takeIf { it in 60f..200f }
+
+private fun fmtDur(sec: Double): String {
+    val s = sec.coerceAtLeast(0.0).toInt()
+    return if (s <= 0) "--:--" else "%02d:%02d".format(s / 60, s % 60)
 }
 
-private fun loadBpmCache(context: Context): Map<String, Float> {
-    val prefs = context.getSharedPreferences("baba_bpm_cache", Context.MODE_PRIVATE)
-    return prefs.all.mapNotNull { (k, v) ->
-        (v as? Float)?.takeIf { it in 60f..200f }?.let { k to it }
-    }.toMap()
-}
+private fun readBpmCache(c: Context): Map<String, Float> =
+    c.getSharedPreferences("baba_bpm_cache", Context.MODE_PRIVATE).all
+        .mapNotNull { (k, v) -> (v as? Float)?.takeIf { it in 60f..200f }?.let { k to it } }.toMap()
 
-private fun saveBpmCache(context: Context, key: String, bpm: Float) {
-    context.getSharedPreferences("baba_bpm_cache", Context.MODE_PRIVATE)
-        .edit().putFloat(key, bpm).apply()
+private fun writeBpmCache(c: Context, k: String, b: Float) {
+    c.getSharedPreferences("baba_bpm_cache", Context.MODE_PRIVATE).edit().putFloat(k, b).apply()
 }
 
 @Composable
 fun LibraryScreen(
     tracks: List<LibraryTrack>,
+    targetDeck: Int = 0,
     onAddTrack: () -> Unit,
     onLoadDeckA: (LibraryTrack) -> Unit,
     onLoadDeckB: (LibraryTrack) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        Manifest.permission.READ_EXTERNAL_STORAGE
-    }
+    val targetColor = if (targetDeck == 0) LibRed else LibCyan
+    val targetLabel = if (targetDeck == 0) "DECK A" else "DECK B"
+    val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_AUDIO
+    else Manifest.permission.READ_EXTERNAL_STORAGE
 
-    var hasPermission by remember {
-        mutableStateOf(ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED)
-    }
+    var hasPerm by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED) }
+    var activeSource by remember { mutableStateOf("Local Music") }
     var folders by remember { mutableStateOf<List<MusicFolder>>(emptyList()) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
-    var isScanning by remember { mutableStateOf(false) }
-    var bpmMap by remember { mutableStateOf(loadBpmCache(context)) }
-    var detectingUri by remember { mutableStateOf<String?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var bpmMap by remember { mutableStateOf(readBpmCache(context)) }
+    var busyUri by remember { mutableStateOf<String?>(null) }
 
     fun scanNow() {
-        if (isScanning) return
-        isScanning = true
+        if (scanning) return
+        scanning = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { MusicFolderScanner.scanFolders(context) }
-            folders = result
-            if (selectedFolder == null || result.none { it.name == selectedFolder }) {
-                selectedFolder = result.firstOrNull()?.name
-            }
-            isScanning = false
+            val res = withContext(Dispatchers.IO) { MusicFolderScanner.scanFolders(context) }
+            folders = res
+            if (selectedFolder == null || res.none { it.name == selectedFolder }) selectedFolder = res.firstOrNull()?.name
+            scanning = false
         }
     }
 
-    fun detectBpm(track: LibraryTrack) {
-        val key = track.uri.toString()
-        if (detectingUri != null) return
-        detectingUri = key
+    fun analyzeBpm(t: LibraryTrack) {
+        val k = t.uri.toString(); if (busyUri != null) return; busyUri = k
         scope.launch {
             val found = withContext(Dispatchers.IO) {
-                runCatching {
-                    val decoded = PcmDecoder.decode(context, track.uri, 22050)
-                    BpmDetector.estimateBpm(decoded.interleavedStereo, 22050).bpm
-                }.getOrNull()
+                runCatching { BpmDetector.estimateBpm(PcmDecoder.decode(context, t.uri, 22050).interleavedStereo, 22050).bpm }.getOrNull()
             }
-            if (found != null && found in 60f..200f) {
-                saveBpmCache(context, key, found)
-                bpmMap = bpmMap + (key to found)
-            }
-            detectingUri = null
+            if (found != null && found in 60f..200f) { writeBpmCache(context, k, found); bpmMap = bpmMap + (k to found) }
+            busyUri = null
         }
     }
 
-    val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasPermission = granted
-        if (granted) scanNow()
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        hasPerm = ok; if (ok) scanNow()
     }
+    LaunchedEffect(hasPerm) { if (hasPerm && folders.isEmpty()) scanNow() }
 
-    LaunchedEffect(hasPermission) {
-        if (hasPermission && folders.isEmpty()) scanNow()
-    }
-
-    val activeTracks = remember(folders, selectedFolder, tracks) {
-        if (selectedFolder == "__ADDED__") tracks
-        else folders.firstOrNull { it.name == selectedFolder }?.tracks
-            ?.map { LibraryTrack(it.title, it.uri) } ?: tracks
+    val activeTracks = remember(folders, selectedFolder, tracks, activeSource) {
+        if (activeSource == "Files") tracks
+        else folders.firstOrNull { it.name == selectedFolder }?.tracks?.map { LibraryTrack(it.title, it.uri, it.durationSec) } ?: tracks
     }
 
     Column(Modifier.fillMaxSize().background(LibBg).padding(6.dp)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (isScanning) "SCANNING FOLDERS..." else "MUSIC FOLDERS (${folders.size})",
-                color = LibText, fontSize = 12.sp, fontWeight = FontWeight.Bold
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionPill(if (hasPermission) "RESCAN" else "ALLOW FOLDERS", LibPanel, LibCyan) {
-                    if (hasPermission) scanNow() else permLauncher.launch(perm)
-                }
-                ActionPill("+ ADD TRACK", LibRed, LibRed, onClick = onAddTrack)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("LOAD → $targetLabel  •  $activeSource", color = targetColor, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PillBtn(if (hasPerm) "RESCAN" else "ALLOW MUSIC", LibPanel, LibCyan) { if (hasPerm) scanNow() else permLauncher.launch(perm) }
+                PillBtn("FILES +", targetColor, targetColor, onClick = onAddTrack)
             }
         }
         Spacer(Modifier.height(6.dp))
-        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LazyColumn(
-                Modifier.width(168.dp).fillMaxHeight()
-                    .background(LibPanel, RoundedCornerShape(10.dp))
-                    .border(1.dp, LibBorder, RoundedCornerShape(10.dp))
-                    .padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                items(folders, key = { it.name }) { folder ->
-                    FolderRow(folder.name, folder.tracks.size, selectedFolder == folder.name) {
-                        selectedFolder = folder.name
-                    }
-                }
-                if (tracks.isNotEmpty()) {
-                    item {
-                        FolderRow("Added Manually", tracks.size, selectedFolder == "__ADDED__") {
-                            selectedFolder = "__ADDED__"
-                        }
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Left: Sources (djay-style)
+            LazyColumn(Modifier.width(126.dp).fillMaxHeight().background(LibPanel, RoundedCornerShape(10.dp)).border(1.dp, LibBorder, RoundedCornerShape(10.dp)).padding(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                item { Text("SOURCES", color = LibSub, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(4.dp)) }
+                items(Sources) { src ->
+                    val sel = activeSource == src
+                    val live = src == "Local Music" || src == "Files"
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(if (sel) targetColor.copy(0.2f) else LibBg).border(1.dp, if (sel) targetColor else LibBorder, RoundedCornerShape(6.dp)).clickable {
+                        activeSource = src; if (src == "Files") onAddTrack()
+                    }.padding(horizontal = 7.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(src, color = if (live) LibText else LibSub, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (sel) Text("✓", color = LibCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-            Box(
-                Modifier.weight(1f).fillMaxHeight()
-                    .background(LibPanel, RoundedCornerShape(10.dp))
-                    .border(1.dp, LibBorder, RoundedCornerShape(10.dp))
-                    .padding(6.dp)
-            ) {
-                if (activeTracks.isEmpty()) {
-                    Text(
-                        if (!hasPermission) "Tap ALLOW FOLDERS to load phone music"
-                        else if (isScanning) "Loading music folders..."
-                        else "No songs found in this folder",
-                        color = LibSub, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center)
-                    )
+            // Right: Folders row + Songs with direct + icon
+            Column(Modifier.weight(1f).fillMaxHeight().background(LibPanel, RoundedCornerShape(10.dp)).border(1.dp, LibBorder, RoundedCornerShape(10.dp)).padding(6.dp)) {
+                if (activeSource == "Local Music" && folders.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        folders.forEach { f ->
+                            val active = selectedFolder == f.name
+                            PillBtn("${f.name} (${f.tracks.size})", if (active) targetColor.copy(0.25f) else LibBg, if (active) targetColor else LibBorder) { selectedFolder = f.name }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (activeSource != "Local Music" && activeSource != "Files") {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("$activeSource needs official API & subscription.\nUse Local Music or Files for offline mixing.", color = LibSub, fontSize = 11.sp)
+                    }
+                } else if (activeTracks.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(if (!hasPerm) "Tap ALLOW MUSIC to load phone folders" else if (scanning) "Scanning..." else "No songs found", color = LibSub, fontSize = 11.sp)
+                    }
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        items(activeTracks) { track ->
-                            val key = track.uri.toString()
-                            val bpm = bpmMap[key] ?: parseBpmFromTitle(track.title)
-                            val busy = detectingUri == key
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .background(LibBg, RoundedCornerShape(8.dp))
-                                    .border(1.dp, LibBorder, RoundedCornerShape(8.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    track.title, color = LibText, fontSize = 11.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                ActionPill(
-                                    label = when {
-                                        busy -> "..."
-                                        bpm != null -> "${bpm.toInt()} BPM"
-                                        else -> "? BPM"
-                                    },
-                                    bg = LibPanel,
-                                    border = if (bpm != null) LibGold else LibBorder
-                                ) { if (bpm == null) detectBpm(track) }
-                                Spacer(Modifier.width(5.dp))
-                                ActionPill("A", LibBg, LibRed) { onLoadDeckA(track) }
-                                Spacer(Modifier.width(4.dp))
-                                ActionPill("B", LibBg, LibCyan) { onLoadDeckB(track) }
+                        items(activeTracks) { t ->
+                            val k = t.uri.toString(); val bpm = bpmMap[k] ?: titleBpm(t.title); val busy = busyUri == k
+                            Row(Modifier.fillMaxWidth().background(LibBg, RoundedCornerShape(8.dp)).border(1.dp, LibBorder, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.title, color = LibText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(fmtDur(t.durationSec), color = LibSub, fontSize = 9.sp)
+                                }
+                                PillBtn(if (busy) "..." else if (bpm != null) "${bpm.toInt()} BPM" else "? BPM", LibPanel, if (bpm != null) LibGold else LibBorder) { if (bpm == null) analyzeBpm(t) }
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(targetColor).clickable { if (targetDeck == 0) onLoadDeckA(t) else onLoadDeckB(t) }, contentAlignment = Alignment.Center) {
+                                    Text("+", color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                                }
                             }
                         }
                     }
@@ -232,27 +187,8 @@ fun LibraryScreen(
 }
 
 @Composable
-private fun FolderRow(name: String, count: Int, active: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(7.dp))
-            .background(if (active) LibRed.copy(alpha = 0.2f) else LibBg)
-            .border(1.dp, if (active) LibRed else LibBorder, RoundedCornerShape(7.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(name, color = LibText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text("$count", color = if (active) LibRed else LibSub, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+private fun PillBtn(label: String, bg: Color, border: Color, onClick: () -> Unit) {
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).background(bg).border(1.dp, border, RoundedCornerShape(6.dp)).clickable(onClick = onClick).padding(horizontal = 7.dp, vertical = 4.dp)) {
+        Text(label, color = LibText, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
-}
-
-@Composable
-private fun ActionPill(label: String, bg: Color, border: Color, onClick: () -> Unit) {
-    Box(
-        Modifier.clip(RoundedCornerShape(6.dp)).background(bg)
-            .border(1.dp, border, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 4.dp)
-    ) { Text(label, color = LibText, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
 }

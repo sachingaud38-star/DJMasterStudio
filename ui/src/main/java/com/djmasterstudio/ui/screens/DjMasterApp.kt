@@ -68,6 +68,7 @@ fun DjMasterApp() {
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var targetLoadDeck by remember { mutableIntStateOf(0) }
     var engineStatus by remember { mutableStateOf("Starting...") }
     var sampleRate by remember { mutableIntStateOf(48000) }
     var burstFrames by remember { mutableIntStateOf(192) }
@@ -81,7 +82,6 @@ fun DjMasterApp() {
     var libraryTracks by remember { mutableStateOf<List<LibraryTrack>>(emptyList()) }
     var masterVolume by remember { mutableFloatStateOf(0.85f) }
     var crossfader by remember { mutableFloatStateOf(0.5f) }
-
     fun getDeck(i: Int) = if (i == 0) deckA else deckB
     fun setDeck(i: Int, d: DeckUiState) { if (i == 0) deckA = d else deckB = d }
     fun getSmart(i: Int) = if (i == 0) smartA else smartB
@@ -110,17 +110,23 @@ fun DjMasterApp() {
         setDeck(i, getDeck(i).copy(isPlaying = p))
     }
 
-    fun togglePlay(i: Int) { if (getDeck(i).totalFrames > 0L) setPlaying(i, !getDeck(i).isPlaying) }
+    fun togglePlay(i: Int) {
+        if (getDeck(i).totalFrames > 0L) setPlaying(i, !getDeck(i).isPlaying)
+    }
+
     fun setCue(i: Int) {
         val f = NativeAudioEngine.getDeckPositionFrames(i)
         NativeAudioEngine.setDeckCue(i, f)
         setDeck(i, getDeck(i).copy(cueFrame = f))
     }
+
     fun jumpCue(i: Int) { NativeAudioEngine.jumpToDeckCue(i); setPlaying(i, false) }
+
     fun seekFraction(i: Int, frac: Float) {
         val total = getDeck(i).totalFrames
         if (total > 0L) NativeAudioEngine.seekDeck(i, (frac.coerceIn(0f, 1f) * total).toDouble())
     }
+
     fun scratchDeck(i: Int, dx: Float) {
         val total = getDeck(i).totalFrames.toDouble()
         if (total <= 0.0) return
@@ -229,37 +235,26 @@ fun DjMasterApp() {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (selectedTab) {
                 0 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK A", NeonRed, deckA, smartA, { syncDeck(0, 1) }, { selectedTab = 4 }, { togglePlay(0) }, { jumpCue(0) }, { setCue(0) }, { v -> setDeck(0, deckA.copy(volume = v)); NativeAudioEngine.setDeckVolume(0, v) }, { p -> applyPitch(0, p) }, { f -> seekFraction(0, f) }, { dx -> scratchDeck(0, dx) })
+                    DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK A", NeonRed, deckA, smartA, { syncDeck(0, 1) }, { targetLoadDeck = 0; selectedTab = 4 }, { togglePlay(0) }, { jumpCue(0) }, { setCue(0) }, { v -> setDeck(0, deckA.copy(volume = v)); NativeAudioEngine.setDeckVolume(0, v) }, { p -> applyPitch(0, p) }, { f -> seekFraction(0, f) }, { dx -> scratchDeck(0, dx) })
                     MixerPanel(Modifier.width(126.dp).fillMaxHeight(), masterVolume, crossfader, { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, { v -> onCrossfaderChanged(v) })
-                    DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK B", DeckCyan, deckB, smartB, { syncDeck(1, 0) }, { selectedTab = 4 }, { togglePlay(1) }, { jumpCue(1) }, { setCue(1) }, { v -> setDeck(1, deckB.copy(volume = v)); NativeAudioEngine.setDeckVolume(1, v) }, { p -> applyPitch(1, p) }, { f -> seekFraction(1, f) }, { dx -> scratchDeck(1, dx) })
+                    DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK B", DeckCyan, deckB, smartB, { syncDeck(1, 0) }, { targetLoadDeck = 1; selectedTab = 4 }, { togglePlay(1) }, { jumpCue(1) }, { setCue(1) }, { v -> setDeck(1, deckB.copy(volume = v)); NativeAudioEngine.setDeckVolume(1, v) }, { p -> applyPitch(1, p) }, { f -> seekFraction(1, f) }, { dx -> scratchDeck(1, dx) })
                 }
                 1 -> MixerScreen(eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader, onEqAChange = { eq -> eqA = eq; applyEq(0, eq) }, onEqBChange = { eq -> eqB = eq; applyEq(1, eq) }, onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, onCrossfaderChange = { v -> onCrossfaderChanged(v) })
                 2 -> FxScreen(state = fxState, onChange = { fxState = it })
                 3 -> SamplerScreen()
-                4 -> LibraryScreen(
-                    tracks = libraryTracks,
-                    onAddTrack = { pickLib.launch(arrayOf("audio/*")) },
-                    onLoadDeckA = { t -> loadTrack(0, t.uri); selectedTab = 0 },
-                    onLoadDeckB = { t -> loadTrack(1, t.uri); selectedTab = 0 }
-                )
+                4 -> LibraryScreen(tracks = libraryTracks, targetDeck = targetLoadDeck, onAddTrack = { pickLib.launch(arrayOf("audio/*")) }, onLoadDeckA = { t -> loadTrack(0, t.uri); selectedTab = 0 }, onLoadDeckB = { t -> loadTrack(1, t.uri); selectedTab = 0 })
                 5 -> RecordScreen()
                 6 -> SmartDjScreen(
-                    smartA = smartA, smartB = smartB,
-                    onSyncAToB = { syncDeck(0, 1) },
-                    onSyncBToA = { syncDeck(1, 0) },
+                    smartA = smartA, smartB = smartB, onSyncAToB = { syncDeck(0, 1) }, onSyncBToA = { syncDeck(1, 0) },
                     onHotCueTap = { dIdx, pIdx, clr ->
                         val s = getSmart(dIdx); val cues = s.hotCues.toMutableList()
-                        if (clr) cues[pIdx] = null
-                        else if (cues[pIdx] == null) cues[pIdx] = getDeck(dIdx).positionSec
+                        if (clr) cues[pIdx] = null else if (cues[pIdx] == null) cues[pIdx] = getDeck(dIdx).positionSec
                         else NativeAudioEngine.seekDeck(dIdx, cues[pIdx]!! * sampleRate)
                         setSmart(dIdx, s.copy(hotCues = cues))
                     },
                     onSetLoopBeats = { dIdx, beats ->
                         val s = getSmart(dIdx)
-                        if (s.bpm > 0f) {
-                            val st = getDeck(dIdx).positionSec
-                            setSmart(dIdx, s.copy(loopActive = true, loopStartSec = st, loopEndSec = st + (60.0 / s.effectiveBpm) * beats))
-                        }
+                        if (s.bpm > 0f) { val st = getDeck(dIdx).positionSec; setSmart(dIdx, s.copy(loopActive = true, loopStartSec = st, loopEndSec = st + (60.0 / s.effectiveBpm) * beats)) }
                     },
                     onExitLoop = { dIdx -> setSmart(dIdx, getSmart(dIdx).copy(loopActive = false)) }
                 )
