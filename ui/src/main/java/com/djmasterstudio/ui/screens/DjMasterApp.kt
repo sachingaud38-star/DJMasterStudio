@@ -26,7 +26,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.djmasterstudio.audio.BpmDetector
 import com.djmasterstudio.audio.NativeAudioEngine
 import com.djmasterstudio.audio.PcmDecoder
+import com.djmasterstudio.ui.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,7 +50,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 private val BgBlack = Color(0xFF0A0A0C)
-private val PanelDark = Color(0xFF16181F)
+private val PanelDark = Color(0xCC16181F)
 private val PanelBorder = Color(0xFF2B2F3C)
 private val NeonRed = Color(0xFFFF1744)
 private val DeckCyan = Color(0xFF00E5FF)
@@ -257,54 +260,63 @@ fun DjMasterApp() {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(BgBlack).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("DJ MASTER STUDIO", color = NeonRed, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-            Box(Modifier.background(PanelDark, RoundedCornerShape(8.dp)).border(1.dp, NeonRed.copy(alpha = 0.85f), RoundedCornerShape(8.dp)).padding(horizontal = 18.dp, vertical = 4.dp)) {
-                Text("B A B A", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-            }
-            Box(Modifier.background(PanelDark, RoundedCornerShape(8.dp)).border(1.dp, PanelBorder, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-                Text(engineStatus, color = TextSecondary, fontSize = 11.sp)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        val tabs = listOf("DECKS", "MIXER", "FX", "SAMPLER", "LIBRARY", "REC", "SYNC", "SETTINGS")
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            tabs.forEachIndexed { idx, label ->
-                val sel = selectedTab == idx
-                Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (sel) NeonRed else PanelDark).border(1.dp, if (sel) NeonRed else PanelBorder, RoundedCornerShape(8.dp)).clickable { selectedTab = idx }.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Text(label, color = if (sel) Color.White else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+    Box(Modifier.fillMaxSize().background(BgBlack)) {
+        Image(
+            painter = painterResource(R.drawable.baba_bg),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(Modifier.fillMaxSize().background(Color(0x550A0A0C)))
+        Column(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("DJ MASTER STUDIO", color = NeonRed, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+                Box(Modifier.background(PanelDark, RoundedCornerShape(8.dp)).border(1.dp, NeonRed.copy(alpha = 0.85f), RoundedCornerShape(8.dp)).padding(horizontal = 18.dp, vertical = 4.dp)) {
+                    Text("B A B A", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                }
+                Box(Modifier.background(PanelDark, RoundedCornerShape(8.dp)).border(1.dp, PanelBorder, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    Text(engineStatus, color = TextSecondary, fontSize = 11.sp)
                 }
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (selectedTab) {
-                0 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK A", NeonRed, deckA, smartA, { syncDeck(0, 1, true) }, { targetLoadDeck = 0; selectedTab = 4 }, { togglePlay(0) }, { jumpCue(0) }, { setCue(0) }, { v -> setDeck(0, deckA.copy(volume = v)); NativeAudioEngine.setDeckVolume(0, v) }, { p -> applyPitch(0, p) }, { f -> seekFraction(0, f) }, { dx -> scratchDeck(0, dx) })
-                    MixerPanel(Modifier.width(136.dp).fillMaxHeight(), masterVolume, crossfader, autoSyncLock, { autoSyncLock = !autoSyncLock }, { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) }, { startAutoFade(0) }, { startAutoFade(1) })
-                    DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK B", DeckCyan, deckB, smartB, { syncDeck(1, 0, true) }, { targetLoadDeck = 1; selectedTab = 4 }, { togglePlay(1) }, { jumpCue(1) }, { setCue(1) }, { v -> setDeck(1, deckB.copy(volume = v)); NativeAudioEngine.setDeckVolume(1, v) }, { p -> applyPitch(1, p) }, { f -> seekFraction(1, f) }, { dx -> scratchDeck(1, dx) })
+            Spacer(Modifier.height(6.dp))
+            val tabs = listOf("DECKS", "MIXER", "FX", "SAMPLER", "LIBRARY", "REC", "SYNC", "SETTINGS")
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                tabs.forEachIndexed { idx, label ->
+                    val sel = selectedTab == idx
+                    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(if (sel) NeonRed else PanelDark).border(1.dp, if (sel) NeonRed else PanelBorder, RoundedCornerShape(8.dp)).clickable { selectedTab = idx }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(label, color = if (sel) Color.White else TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
-                1 -> MixerScreen(eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader, onEqAChange = { eq -> eqA = eq; applyEq(0, eq) }, onEqBChange = { eq -> eqB = eq; applyEq(1, eq) }, onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, onCrossfaderChange = { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) })
-                2 -> FxScreen(state = fxState, onChange = { fxState = it })
-                3 -> SamplerScreen()
-                4 -> LibraryScreen(tracks = libraryTracks, targetDeck = targetLoadDeck, onAddTrack = { pickLib.launch(arrayOf("audio/*")) }, onLoadDeckA = { t -> loadTrack(0, t.uri); selectedTab = 0 }, onLoadDeckB = { t -> loadTrack(1, t.uri); selectedTab = 0 })
-                5 -> RecordScreen()
-                6 -> SmartDjScreen(
-                    smartA = smartA, smartB = smartB, onSyncAToB = { syncDeck(0, 1, true) }, onSyncBToA = { syncDeck(1, 0, true) },
-                    onHotCueTap = { dIdx, pIdx, clr ->
-                        val s = getSmart(dIdx); val cues = s.hotCues.toMutableList()
-                        if (clr) cues[pIdx] = null else if (cues[pIdx] == null) cues[pIdx] = getDeck(dIdx).positionSec
-                        else NativeAudioEngine.seekDeck(dIdx, cues[pIdx]!! * sampleRate)
-                        setSmart(dIdx, s.copy(hotCues = cues))
-                    },
-                    onSetLoopBeats = { dIdx, beats ->
-                        val s = getSmart(dIdx)
-                        if (s.bpm > 0f) { val st = getDeck(dIdx).positionSec; setSmart(dIdx, s.copy(loopActive = true, loopStartSec = st, loopEndSec = st + (60.0 / s.effectiveBpm) * beats)) }
-                    },
-                    onExitLoop = { dIdx -> setSmart(dIdx, getSmart(dIdx).copy(loopActive = false)) }
-                )
-                7 -> SettingsScreen(engineStatus = engineStatus, sampleRate = sampleRate, burstFrames = burstFrames)
+            }
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedTab) {
+                    0 -> Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK A", NeonRed, deckA, smartA, { syncDeck(0, 1, true) }, { targetLoadDeck = 0; selectedTab = 4 }, { togglePlay(0) }, { jumpCue(0) }, { setCue(0) }, { v -> setDeck(0, deckA.copy(volume = v)); NativeAudioEngine.setDeckVolume(0, v) }, { p -> applyPitch(0, p) }, { f -> seekFraction(0, f) }, { dx -> scratchDeck(0, dx) })
+                        MixerPanel(Modifier.width(136.dp).fillMaxHeight(), masterVolume, crossfader, autoSyncLock, { autoSyncLock = !autoSyncLock }, { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) }, { startAutoFade(0) }, { startAutoFade(1) })
+                        DeckCard(Modifier.weight(1f).fillMaxHeight(), "DECK B", DeckCyan, deckB, smartB, { syncDeck(1, 0, true) }, { targetLoadDeck = 1; selectedTab = 4 }, { togglePlay(1) }, { jumpCue(1) }, { setCue(1) }, { v -> setDeck(1, deckB.copy(volume = v)); NativeAudioEngine.setDeckVolume(1, v) }, { p -> applyPitch(1, p) }, { f -> seekFraction(1, f) }, { dx -> scratchDeck(1, dx) })
+                    }
+                    1 -> MixerScreen(eqA = eqA, eqB = eqB, masterVolume = masterVolume, crossfader = crossfader, onEqAChange = { eq -> eqA = eq; applyEq(0, eq) }, onEqBChange = { eq -> eqB = eq; applyEq(1, eq) }, onMasterVolumeChange = { v -> masterVolume = v; NativeAudioEngine.setMasterVolume(v) }, onCrossfaderChange = { v -> autoFadeJob?.cancel(); onCrossfaderChanged(v) })
+                    2 -> FxScreen(state = fxState, onChange = { fxState = it })
+                    3 -> SamplerScreen()
+                    4 -> LibraryScreen(tracks = libraryTracks, targetDeck = targetLoadDeck, onAddTrack = { pickLib.launch(arrayOf("audio/*")) }, onLoadDeckA = { t -> loadTrack(0, t.uri); selectedTab = 0 }, onLoadDeckB = { t -> loadTrack(1, t.uri); selectedTab = 0 })
+                    5 -> RecordScreen()
+                    6 -> SmartDjScreen(
+                        smartA = smartA, smartB = smartB, onSyncAToB = { syncDeck(0, 1, true) }, onSyncBToA = { syncDeck(1, 0, true) },
+                        onHotCueTap = { dIdx, pIdx, clr ->
+                            val s = getSmart(dIdx); val cues = s.hotCues.toMutableList()
+                            if (clr) cues[pIdx] = null else if (cues[pIdx] == null) cues[pIdx] = getDeck(dIdx).positionSec
+                            else NativeAudioEngine.seekDeck(dIdx, cues[pIdx]!! * sampleRate)
+                            setSmart(dIdx, s.copy(hotCues = cues))
+                        },
+                        onSetLoopBeats = { dIdx, beats ->
+                            val s = getSmart(dIdx)
+                            if (s.bpm > 0f) { val st = getDeck(dIdx).positionSec; setSmart(dIdx, s.copy(loopActive = true, loopStartSec = st, loopEndSec = st + (60.0 / s.effectiveBpm) * beats)) }
+                        },
+                        onExitLoop = { dIdx -> setSmart(dIdx, getSmart(dIdx).copy(loopActive = false)) }
+                    )
+                    7 -> SettingsScreen(engineStatus = engineStatus, sampleRate = sampleRate, burstFrames = burstFrames)
+                }
             }
         }
     }
@@ -339,7 +351,7 @@ private fun DeckCard(
                     }
                 }
                 Text(if (d.isLoading) "Loading..." else d.error ?: d.title, color = if (d.error != null) NeonRed else TextPrimary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${formatTime(d.positionSec)} / ${formatTime(d.durationSec)} • ${if (s.bpm > 0f) "%.1f BPM".format(s.effectiveBpm) else "-- BPM"}", color = TextSecondary, fontSize = 9.sp)
+                Text("${formatTime(d.positionSec)} / ${formatTime(d.durationSec)} •${if (s.bpm > 0f) "%.1f BPM".format(s.effectiveBpm) else "-- BPM"}", color = TextSecondary, fontSize = 9.sp)
             }
         }
         val prog = if (d.durationSec > 0.0) (d.positionSec / d.durationSec).toFloat().coerceIn(0f, 1f) else 0f
