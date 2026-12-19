@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
@@ -142,8 +143,20 @@ fun DjMasterApp() {
         if (old >= 0.85f && v < 0.85f && deckA.totalFrames > 0L && !deckA.isPlaying) {
             if (smartA.bpm > 0f && smartB.bpm > 0f) syncDeck(0, 1); setPlaying(0, true)
         }
-        if (v >= 0.98f && deckA.isPlaying) setPlaying(0, false)
-        if (v <= 0.02f && deckB.isPlaying) setPlaying(1, false)
+        if (v > 0.55f && deckB.isPlaying && abs(deckB.pitchPercent) > 0.05f) {
+            applyPitch(1, deckB.pitchPercent * ((0.98f - v) / 0.43f).coerceIn(0f, 1f))
+        }
+        if (v < 0.45f && deckA.isPlaying && abs(deckA.pitchPercent) > 0.05f) {
+            applyPitch(0, deckA.pitchPercent * ((v - 0.02f) / 0.43f).coerceIn(0f, 1f))
+        }
+        if (v >= 0.98f) {
+            if (deckA.isPlaying) setPlaying(0, false)
+            if (deckB.totalFrames > 0L) applyPitch(1, 0f)
+        }
+        if (v <= 0.02f) {
+            if (deckB.isPlaying) setPlaying(1, false)
+            if (deckA.totalFrames > 0L) applyPitch(0, 0f)
+        }
     }
 
     fun loadTrack(i: Int, uri: Uri) {
@@ -312,7 +325,7 @@ private fun DeckCard(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            SmallBtn(if (d.isPlaying) "PAUSE" else "PLAY", if (d.isPlaying) accent else Color(0xFF262933), accent, onPlay, if (d.isPlaying) Color.Black else TextPrimary, Modifier.weight(1f))
+            SmallBtn(if (d.isPlaying) "❚❚" else "▶", if (d.isPlaying) accent else Color(0xFF262933), accent, onPlay, if (d.isPlaying) Color.Black else TextPrimary, Modifier.weight(1f))
             SmallBtn("CUE", Color(0xFF1E2028), accent, onCue, TextPrimary, Modifier.weight(1f))
             SmallBtn("SET CUE", Color(0xFF1E2028), PanelBorder, onSetCue, TextPrimary, Modifier.weight(1f))
         }
