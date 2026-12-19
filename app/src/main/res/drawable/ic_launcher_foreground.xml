@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left Neon Red EQ Bars -->
+    <path
+        android:fillColor="#FF1744"
+        android:pathData="M33,47h3v14h-3z" />
+    <path
+        android:fillColor="#FF1744"
+        android:pathData="M38,42h3v24h-3z" />
+    <!-- Right Ice Cyan EQ Bars -->
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M67,42h3v24h-3z" />
+    <path
+        android:fillColor="#00E5FF"
+        android:pathData="M72,47h3v14h-3z" />
+    <!-- Center Bold BABA Monogram (B) -->
+    <path
+        android:fillColor="#F5F7FA"
+        android:fillType="evenOdd"
+        android:pathData="M45,38 L55,38 C60,38 62.5,41 62.5,45.5 C62.5,49 60.5,51.5 57.5,52.8 C61.2,53.8 63.5,56.8 63.5,61 C63.5,66.2 60,70 54.5,70 L45,70 Z M50,43 L54.2,43 C56.6,43 57.8,44.2 57.8,46.2 C57.8,48.2 56.6,49.5 54.2,49.5 L50,49.5 Z M50,55.2 L54.5,55.2 C57.2,55.2 58.6,56.7 58.6,59.2 C58.6,61.7 57.2,63.5 54.5,63.5 L50,63.5 Z" />
+</vector>
